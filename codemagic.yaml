@@ -1,0 +1,15 @@
+workflows:
+  ios-simulator-build:
+    name: iOS Simulator Build
+    environment:
+      flutter: stable
+      xcode: latest
+    scripts:
+      - name: Get Flutter packages
+        script: flutter pub get
+
+      - name: Build iOS simulator app
+        script: flutter build ios --simulator --debug
+
+    artifacts:
+      - build/ios/iphonesimulator/*.app
