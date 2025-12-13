@@ -44,6 +44,12 @@ dependencies:
   geolocator: ^14.0.2
   geocoding: ^4.0.0
   http_parser: ^4.1.2
+  url_launcher: ^6.3.2
+  intl: ^0.20.2
+  photo_view: ^0.15.0
+ 
+  
+  
 
 dev_dependencies:
   flutter_test:
@@ -97,6 +103,17 @@ flutter:
     - assets/buy.png
     - assets/c1.png
     - assets/c2.png
+    - assets/city_icons/mumbai.png
+    - assets/city_icons/delhi.png
+    - assets/city_icons/bengaluru.png
+    - assets/city_icons/hyderabad.png
+    - assets/city_icons/chandigarh.png
+    - assets/city_icons/ahmedabad.png
+    - assets/city_icons/pune.png
+    - assets/city_icons/chennai.png
+    - assets/city_icons/kolkata.png
+    - assets/city_icons/kochi.png
+    
 
   #   - images/a_dot_burr.jpeg
   #   - images/a_dot_ham.jpeg

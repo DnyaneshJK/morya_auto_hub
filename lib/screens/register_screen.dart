@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:morya_cars/theme/app_theme.dart';
 import 'package:morya_cars/screens/request_otp.dart';
@@ -149,11 +150,35 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     style: TextStyle(color: Colors.white, fontSize: 14),
                   ),
                   const SizedBox(height: 8),
-                  _buildInputField(
-                    controller: mobileController,
-                    hint: "Enter your mobile number",
-                    icon: Icons.phone_outlined,
-                  ),
+                  Container(
+  decoration: BoxDecoration(
+    color: Colors.transparent,
+    border: Border.all(color: Colors.white70),
+    borderRadius: BorderRadius.circular(10),
+  ),
+  child: TextField(
+    controller: mobileController,
+    keyboardType: TextInputType.number,      // OPEN NUMPAD
+    maxLength: 10,                            // LIMIT TO 10 DIGITS
+    style: const TextStyle(color: Colors.white),
+    decoration: InputDecoration(
+      counterText: "",                        // hide character counter
+      hintText: "Enter your mobile number",
+      hintStyle: const TextStyle(color: Colors.white54),
+      prefixIcon: const Icon(Icons.phone_outlined, color: Colors.white54),
+      border: InputBorder.none,
+      contentPadding: const EdgeInsets.symmetric(
+        vertical: 15,
+        horizontal: 10,
+      ),
+    ),
+    // FILTER: DIGITS ONLY
+    inputFormatters: [
+      FilteringTextInputFormatter.digitsOnly,
+    ],
+  ),
+)
+                  ,
                   const SizedBox(height: 24),
 
                   // --- Role Dropdown (New) ---

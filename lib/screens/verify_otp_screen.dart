@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:morya_cars/theme/app_theme.dart';
 import 'package:morya_cars/screens/dashboard_screen.dart';
+import 'package:flutter/services.dart';
 
 class VerifyOtpScreen extends StatefulWidget {
   final String mobile;
@@ -113,11 +114,27 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
           (route) => false,
         );
       } else {
-        final message = data?['message'] ?? 'OTP verification failed';
-        if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
+       final message = data?['message']?.toString() ?? 'OTP verification failed';
+
+if (message.toLowerCase().contains("wait") ||
+    message.toLowerCase().contains("minute") ||
+    message.toLowerCase().contains("resend")) {
+  // Clean popup for cooldown
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text(
+        "You can request a new OTP only after 5 minutes.\nPlease wait and try again.",
+        style: TextStyle(fontSize: 15),
+      ),
+      duration: Duration(seconds: 4),
+    ),
+  );
+} else {
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(message)),
+  );
+}
+
       }
     } catch (e, st) {
       debugPrint('verify-otp exception: $e\n$st');
@@ -183,6 +200,13 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
                       controller: otpController,
                       keyboardType: TextInputType.number,
                       maxLength: 4,
+                      inputFormatters: [
+                        FilteringTextInputFormatter
+                            .digitsOnly, // 👉 only numbers allowed
+                        LengthLimitingTextInputFormatter(
+                          4,
+                        ), // 👉 exactly 4 characters
+                      ],
                       style: const TextStyle(color: Colors.white),
                       decoration: const InputDecoration(
                         counterText: '',

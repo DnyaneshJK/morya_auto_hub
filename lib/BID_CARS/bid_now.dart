@@ -1,316 +1,451 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:morya_cars/BID_CARS/place_bid_page.dart';
-import 'package:video_player/video_player.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:morya_cars/theme/app_theme.dart';
 
 class BidNowPage extends StatefulWidget {
-  final String brand;
-  final String model;
-  final String carNumber;
-  final String year;
-  final String transmission;
-  final String fuelType;
-  final String kmDriven;
-  final String logoPath;
-  final List<String> filePaths;
-  final String price;
-  final String? location;
-  final String? ownershipInfo;
-  final String? insuranceInfo;
-  final String? accidentHistory;
+  final int auctionId;
 
-  const BidNowPage({
-    super.key,
-    required this.brand,
-    required this.model,
-    required this.carNumber,
-    required this.year,
-    required this.transmission,
-    required this.fuelType,
-    required this.kmDriven,
-    required this.logoPath,
-    required this.filePaths,
-    required this.price,
-    this.location,
-    this.ownershipInfo,
-    this.insuranceInfo,
-    this.accidentHistory,
-  });
+  const BidNowPage({super.key, required this.auctionId});
 
   @override
   State<BidNowPage> createState() => _BidNowPageState();
 }
 
 class _BidNowPageState extends State<BidNowPage> {
+  static const String baseUrl = "https://mobileapp.moryacars.in/api/v1";
+
+  Map<String, dynamic>? auctionData;
+  Map<String, dynamic>? car;
+  Map<String, dynamic>? fullCarData;
+
+  List<dynamic> carImages = [];
+  bool loadingImages = true;
+
+  double currentBid = 0.0;
+
+  Duration remaining = Duration.zero;
+  bool isLoading = true;
+
+  Timer? timer;
   final PageController _pageController = PageController();
   int _currentPage = 0;
-  bool isFavorite = false;
-  late double currentPriceValue;
 
   @override
   void initState() {
     super.initState();
-    currentPriceValue =
-        double.tryParse(widget.price.replaceAll(RegExp(r'[^\d.]'), '')) ?? 0.0;
+    _fetchAuctionDetails();
   }
 
   @override
   void dispose() {
+    timer?.cancel();
     _pageController.dispose();
     super.dispose();
   }
 
+  // ----------------------------------------------------------
+  // FETCH AUCTION DETAILS
+  // ----------------------------------------------------------
+  Future<void> _fetchAuctionDetails() async {
+    final url = Uri.parse("$baseUrl/auctions/${widget.auctionId}");
+
+    try {
+      final res = await http.get(url).timeout(const Duration(seconds: 12));
+
+      if (res.statusCode != 200) {
+        _error("Failed to load auction details");
+        setState(() => isLoading = false);
+        return;
+      }
+
+      final decoded = jsonDecode(res.body);
+      auctionData = decoded["data"];
+      car = auctionData!["car_listing"];
+
+      if (car == null) {
+        _error("Car data missing.");
+        setState(() => isLoading = false);
+        return;
+      }
+
+      currentBid =
+          double.tryParse(
+            auctionData!["final_price"]?.toString() ??
+                auctionData!["base_price"].toString(),
+          ) ??
+          0.0;
+
+      // Fetch full car details (images + specs)
+      _loadCarDetails(car!["id"]);
+
+      // Auction Timer
+      final endTime =
+          DateTime.tryParse(auctionData!["end_at"]) ?? DateTime.now();
+      _startTimer(endTime);
+    } catch (e) {
+      _error("Error loading auction: $e");
+    }
+
+    setState(() => isLoading = false);
+  }
+
+  // ----------------------------------------------------------
+  // LOAD FULL CAR DETAILS (/car-listings/{id})
+  // ----------------------------------------------------------
+  Future<void> _loadCarDetails(int carListingId) async {
+    final url = Uri.parse("$baseUrl/car-listings/$carListingId");
+
+    try {
+      final res = await http.get(url);
+
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        fullCarData = decoded["data"];
+        carImages = fullCarData!["images"] ?? [];
+      }
+    } catch (_) {}
+
+    loadingImages = false;
+    setState(() {});
+  }
+
+  // ----------------------------------------------------------
+  // TIMER
+  // ----------------------------------------------------------
+  void _startTimer(DateTime end) {
+    timer?.cancel();
+
+    timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final diff = end.difference(DateTime.now());
+      if (!mounted) return;
+
+      if (diff.isNegative) {
+        setState(() => remaining = Duration.zero);
+        timer?.cancel();
+        return;
+      }
+
+      setState(() => remaining = diff);
+    });
+  }
+
+  // ----------------------------------------------------------
+  void _error(String msg) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.red));
+  }
+
+  String _formatDuration(Duration d) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return "${d.inDays} d : ${two(d.inHours % 24)} h : "
+        "${two(d.inMinutes % 60)} m : "
+        "${two(d.inSeconds % 60)} s";
+  }
+
+  String _img(String path) => "https://mobileapp.moryacars.in/storage/$path";
+
+  // ----------------------------------------------------------
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFEDE8D0), // NEW THEME
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFEDE8D0),
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, color: Color(0xFF5A4632)),
-          onPressed: () => Navigator.pop(context, currentPriceValue),
-        ),
-        title: const Text(
-          "Car Details",
-          style: TextStyle(
-            color: Color(0xFF5A4632),
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: Icon(
-              isFavorite ? Icons.favorite : Icons.favorite_border,
-              color: AppTheme.primaryColor,
-            ),
-            onPressed: () => setState(() => isFavorite = !isFavorite),
-          ),
-          IconButton(
-            icon: const Icon(Icons.share_outlined, color: Color(0xFF5A4632)),
-            onPressed: () {
-              Share.share(
-                "Check this ${widget.brand} ${widget.model} available at ₹${widget.price}",
-              );
-            },
-          ),
-        ],
-      ),
-
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildMediaCarousel(),
-            const SizedBox(height: 10),
-            if (widget.filePaths.length > 1) _buildPageIndicators(),
-            const SizedBox(height: 20),
-
-            // TITLE
-            Text(
-              "${widget.brand} ${widget.model}",
-              style: const TextStyle(
-                color: Color(0xFF5A4632),
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(height: 4),
-            Text(
-              widget.carNumber,
-              style: const TextStyle(color: Colors.black54, fontSize: 16),
-            ),
-
-            const SizedBox(height: 24),
-
-            const Text(
-              "Overview",
-              style: TextStyle(
-                color: Color(0xFF5A4632),
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            _buildOverviewGrid(),
-
-            const SizedBox(height: 30),
-
-            // CURRENT PRICE
-            Center(
-              child: Text(
-                "₹ ${currentPriceValue.toStringAsFixed(2)}",
-                style: TextStyle(
-                  color: AppTheme.primaryColor,
-                  fontSize: 30,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 25),
-
-            _buildButton("PLACE BID", AppTheme.primaryColor, Colors.black),
-          ],
-        ),
-      ),
+      backgroundColor: const Color(0xFFEDE8D0),
+      appBar: _buildAppBar(),
+      body: isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : car == null
+          ? const Center(child: Text("Car data unavailable"))
+          : _buildBody(),
     );
   }
 
-  // ---------------- MEDIA CAROUSEL ----------------
-  Widget _buildMediaCarousel() {
-    return Container(
-      height: 230,
-      decoration: BoxDecoration(
-        color: const Color(0xFF5A4632).withOpacity(0.08),
-        borderRadius: BorderRadius.circular(20),
+  // ----------------------------------------------------------
+  AppBar _buildAppBar() {
+    return AppBar(
+      backgroundColor: const Color(0xFFEDE8D0),
+      elevation: 0,
+      leading: IconButton(
+        icon: const Icon(Icons.arrow_back_ios, color: Colors.black),
+        onPressed: () => Navigator.pop(context, currentBid),
       ),
-      child: widget.filePaths.isEmpty
-          ? const Center(
-              child: Icon(
-                Icons.image_not_supported_outlined,
-                color: Colors.black45,
-                size: 50,
-              ),
-            )
-          : Stack(
-              children: [
-                PageView.builder(
-                  controller: _pageController,
-                  itemCount: widget.filePaths.length,
-                  onPageChanged: (index) {
-                    setState(() => _currentPage = index);
-                  },
-                  itemBuilder: (_, index) =>
-                      _MediaItem(filePath: widget.filePaths[index]),
-                ),
-
-                if (widget.filePaths.length > 1)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: IconButton(
-                      icon: const Icon(
-                        Icons.arrow_back_ios,
-                        color: Colors.black87,
-                      ),
-                      onPressed: () => _pageController.previousPage(
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeIn,
-                      ),
-                    ),
-                  ),
-
-                if (widget.filePaths.length > 1)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: IconButton(
-                      icon: const Icon(
-                        Icons.arrow_forward_ios,
-                        color: Colors.black87,
-                      ),
-                      onPressed: () => _pageController.nextPage(
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeIn,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-    );
-  }
-
-  // ---------------- PAGE INDICATORS ----------------
-  Widget _buildPageIndicators() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: List.generate(widget.filePaths.length, (index) {
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          height: 8,
-          width: _currentPage == index ? 24 : 8,
-          margin: const EdgeInsets.symmetric(horizontal: 4),
-          decoration: BoxDecoration(
-            color: _currentPage == index
-                ? AppTheme.primaryColor
-                : Colors.black38,
-            borderRadius: BorderRadius.circular(4),
-          ),
-        );
-      }),
-    );
-  }
-
-  // ---------------- OVERVIEW GRID ----------------
-  Widget _buildOverviewGrid() {
-    return GridView.count(
-      crossAxisCount: 3,
-      crossAxisSpacing: 10,
-      mainAxisSpacing: 10,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      children: [
-        _buildInfoCard(Icons.speed_outlined, "KM Driven", widget.kmDriven),
-        _buildInfoCard(
-          Icons.local_gas_station_outlined,
-          "Fuel",
-          widget.fuelType,
-        ),
-        _buildInfoCard(
-          Icons.settings_suggest_outlined,
-          "Gear",
-          widget.transmission,
-        ),
-        _buildInfoCard(
-          Icons.person_outline,
-          "Owner",
-          widget.ownershipInfo ?? 'N/A',
-        ),
-        _buildInfoCard(Icons.calendar_today_outlined, "Year", widget.year),
-        _buildInfoCard(
-          Icons.location_on_outlined,
-          "Location",
-          widget.location ?? 'N/A',
-        ),
-        _buildInfoCard(
-          Icons.shield_outlined,
-          "Insurance",
-          widget.insuranceInfo ?? 'N/A',
-        ),
-        _buildInfoCard(
-          Icons.health_and_safety_outlined,
-          "Accident",
-          widget.accidentHistory ?? 'N/A',
+      title: const Text(
+        "Auction Details",
+        style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+      ),
+      centerTitle: true,
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.share_outlined, color: Colors.black),
+          onPressed: () {
+            Share.share(
+              "Check out this ${car!["make"]} ${car!["model"]} on Morya Cars!",
+            );
+          },
         ),
       ],
     );
   }
 
-  // ---------------- INFO CARD ----------------
-  Widget _buildInfoCard(IconData icon, String title, String value) {
+  // ----------------------------------------------------------
+  Widget _buildBody() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _carousel(),
+          const SizedBox(height: 15),
+          _buildIndicators(),
+          const SizedBox(height: 25),
+
+          _titleSection(),
+          const SizedBox(height: 25),
+
+          _timerSection(),
+          const SizedBox(height: 25),
+
+          _currentBidSection(),
+          const SizedBox(height: 20),
+
+          if (fullCarData != null) _carDetailsSection(),
+          const SizedBox(height: 25),
+
+          _bidButton(),
+        ],
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------
+  // IMAGE CAROUSEL
+  // ----------------------------------------------------------
+  Widget _carousel() {
     return Container(
-      padding: const EdgeInsets.all(10),
+      height: 250,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        color: Colors.black12,
+      ),
+      child: loadingImages
+          ? const Center(child: CircularProgressIndicator())
+          : (carImages.isEmpty
+                ? const Center(child: Icon(Icons.image_not_supported, size: 60))
+                : PageView.builder(
+                    controller: _pageController,
+                    itemCount: carImages.length,
+                    onPageChanged: (i) => setState(() => _currentPage = i),
+                    itemBuilder: (_, i) {
+                      return ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Image.network(
+                          _img(carImages[i]["image_path"]),
+                          fit: BoxFit.cover,
+                        ),
+                      );
+                    },
+                  )),
+    );
+  }
+
+  // ----------------------------------------------------------
+  Widget _buildIndicators() {
+    if (carImages.length <= 1) return const SizedBox();
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List.generate(
+        carImages.length,
+        (i) => AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          height: 8,
+          width: _currentPage == i ? 22 : 8,
+          decoration: BoxDecoration(
+            color: _currentPage == i ? AppTheme.primaryColor : Colors.black38,
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------
+  Widget _titleSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          "${car!["make"]} ${car!["model"]}",
+          style: const TextStyle(
+            fontSize: 26,
+            fontWeight: FontWeight.bold,
+            color: Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          "Year: ${car!["year"]}",
+          style: const TextStyle(fontSize: 16, color: Colors.black54),
+        ),
+      ],
+    );
+  }
+
+  // ----------------------------------------------------------
+  Widget _timerSection() {
+    final ended = remaining.inSeconds <= 0;
+
+    return Column(
+      children: [
+        const Text(
+          "Auction Timer",
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+            color: Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          ended ? "Auction Ended" : _formatDuration(remaining),
+          style: TextStyle(
+            color: ended ? Colors.grey : Colors.red,
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ----------------------------------------------------------
+  Widget _currentBidSection() {
+    return Column(
+      children: [
+        const Text(
+          "Current Highest Bid",
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          "₹ ${currentBid.toStringAsFixed(0)}",
+          style: const TextStyle(
+            fontSize: 34,
+            fontWeight: FontWeight.bold,
+            color: Colors.black,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ----------------------------------------------------------
+  // FULL CAR DETAILS SECTION (LIKE CAR DETAILS PAGE)
+  // ----------------------------------------------------------
+  Widget _carDetailsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          "Car Details",
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF5A4632),
+          ),
+        ),
+        const SizedBox(height: 15),
+
+        _detailsGrid(),
+      ],
+    );
+  }
+
+  Widget _detailsGrid() {
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisSpacing: 12,
+      mainAxisSpacing: 12,
+      children: [
+        _infoIcon(
+          Icons.speed_outlined,
+          "KM Driven",
+          "${fullCarData!["km_driven"]} km",
+        ),
+        _infoIcon(
+          Icons.local_gas_station_outlined,
+          "Fuel",
+          fullCarData!["fuel_type"],
+        ),
+        _infoIcon(
+          Icons.settings_outlined,
+          "Transmission",
+          fullCarData!["transmission"],
+        ),
+        _infoIcon(
+          Icons.calendar_today_outlined,
+          "Year",
+          fullCarData!["year"].toString(),
+        ),
+        _infoIcon(
+          Icons.directions_car_filled_outlined,
+          "Body Type",
+          fullCarData!["body_type"],
+        ),
+        _infoIcon(
+          Icons.warning_amber_rounded,
+          "Accident",
+          fullCarData!["accident"],
+        ),
+        _infoIcon(Icons.color_lens_outlined, "Color", fullCarData!["color"]),
+        _infoIcon(
+          Icons.person_outline,
+          "Owner Count",
+          fullCarData!["owner_count"].toString(),
+        ),
+        _infoIcon(
+          Icons.location_city_outlined,
+          "City",
+          fullCarData!["location_city"],
+        ),
+        _infoIcon(
+          Icons.flag_outlined,
+          "Reg. State",
+          fullCarData!["registration_state"],
+        ), // 🔥 Only state
+      ],
+    );
+  }
+
+  Widget _infoIcon(IconData icon, String title, String value) {
+    return Container(
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.08),
-            blurRadius: 6,
-            offset: const Offset(0, 3),
+            blurRadius: 8,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, color: AppTheme.primaryColor, size: 26),
+          Icon(icon, color: AppTheme.primaryColor, size: 28),
           const SizedBox(height: 8),
           Text(
             title,
@@ -326,7 +461,7 @@ class _BidNowPageState extends State<BidNowPage> {
             value,
             style: const TextStyle(
               color: Colors.black,
-              fontSize: 14,
+              fontSize: 15,
               fontWeight: FontWeight.bold,
             ),
             textAlign: TextAlign.center,
@@ -337,123 +472,44 @@ class _BidNowPageState extends State<BidNowPage> {
     );
   }
 
-  // ---------------- BUTTON ----------------
-  Widget _buildButton(String text, Color bgColor, Color textColor) {
+  // ----------------------------------------------------------
+  Widget _bidButton() {
+    final ended = remaining.inSeconds <= 0;
+
     return SizedBox(
       width: double.infinity,
       child: ElevatedButton(
-        onPressed: () async {
-          final newBid = await Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => PlaceBidPage(
-                brand: widget.brand,
-                model: widget.model,
-                year: widget.year,
-                kmDriven: widget.kmDriven,
-                fuelType: widget.fuelType,
-                imagePaths: widget.filePaths,
-                initialPrice: currentPriceValue,
-              ),
-            ),
-          );
+        onPressed: ended
+            ? null
+            : () async {
+                final newBid = await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PlaceBidPage(
+                      auctionId: widget.auctionId,
+                      carListingId: car!["id"],
+                      currentBid: currentBid,
+                    ),
+                  ),
+                );
 
-          if (newBid != null && newBid is double) {
-            setState(() => currentPriceValue = newBid);
-          }
-        },
+                if (newBid != null) {
+                  setState(() => currentBid = newBid);
+                }
+              },
         style: ElevatedButton.styleFrom(
-          backgroundColor: bgColor,
-          foregroundColor: textColor,
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          backgroundColor: AppTheme.primaryColor,
+          foregroundColor: Colors.black,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(14),
           ),
-          padding: const EdgeInsets.symmetric(vertical: 14),
         ),
-        child: Text(
-          text,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        child: const Text(
+          "PLACE BID",
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
       ),
-    );
-  }
-}
-
-// ---------------- MEDIA ITEM ----------------
-class _MediaItem extends StatefulWidget {
-  final String filePath;
-
-  const _MediaItem({required this.filePath});
-
-  @override
-  State<_MediaItem> createState() => _MediaItemState();
-}
-
-class _MediaItemState extends State<_MediaItem> {
-  VideoPlayerController? _controller;
-  bool _isVideo = false;
-  bool _isPlaying = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _isVideo = [
-      '.mp4',
-      '.mov',
-      '.avi',
-      '.mkv',
-    ].any((ext) => widget.filePath.toLowerCase().endsWith(ext));
-
-    if (_isVideo) {
-      _controller = VideoPlayerController.file(File(widget.filePath))
-        ..initialize().then((_) => setState(() {}))
-        ..setLooping(true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  void _togglePlay() {
-    if (_controller == null) return;
-    setState(() {
-      _isPlaying = !_isPlaying;
-      _isPlaying ? _controller!.play() : _controller!.pause();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: _isVideo
-          ? (_controller?.value.isInitialized ?? false)
-                ? Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      AspectRatio(
-                        aspectRatio: _controller!.value.aspectRatio,
-                        child: VideoPlayer(_controller!),
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          _isPlaying
-                              ? Icons.pause_circle_filled
-                              : Icons.play_circle_fill,
-                          color: Colors.white.withOpacity(0.8),
-                          size: 60,
-                        ),
-                        onPressed: _togglePlay,
-                      ),
-                    ],
-                  )
-                : const Center(
-                    child: CircularProgressIndicator(color: Colors.amber),
-                  )
-          : Image.file(File(widget.filePath), fit: BoxFit.cover),
     );
   }
 }

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/app_theme.dart';
 import 'package:morya_cars/screens/auth_manager.dart';
 import 'package:morya_cars/screens/dashboard_screen.dart';
+import 'package:morya_cars/PURCHASE_HISTORY/booking_details_screen.dart';
 
 class SideDrawer extends StatefulWidget {
   final String mobileNumber;
@@ -79,10 +80,7 @@ class _SideDrawerState extends State<SideDrawer> {
               widget.onMobileNumberChanged(controller.text);
               Navigator.pop(context);
             },
-            child: Text(
-              "Save",
-              style: TextStyle(color: AppTheme.primaryColor),
-            ),
+            child: Text("Save", style: TextStyle(color: AppTheme.primaryColor)),
           ),
         ],
       ),
@@ -122,7 +120,8 @@ class _SideDrawerState extends State<SideDrawer> {
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(
-        builder: (_) => const SplashScreen(isFirstLaunch: false, isLoggedIn: false),
+        builder: (_) =>
+            const SplashScreen(isFirstLaunch: false, isLoggedIn: false),
       ),
       (route) => false,
     );
@@ -146,11 +145,13 @@ class _SideDrawerState extends State<SideDrawer> {
                   children: [
                     CircleAvatar(
                       radius: 45,
-                      backgroundColor: const Color(0xFF5A4632).withOpacity(0.15),
+                      backgroundColor: const Color(
+                        0xFF5A4632,
+                      ).withOpacity(0.15),
                       backgroundImage: _profileImage != null
                           ? FileImage(_profileImage!)
                           : const AssetImage('assets/profile_placeholder.png')
-                              as ImageProvider,
+                                as ImageProvider,
                     ),
                     Positioned(
                       bottom: 0,
@@ -160,7 +161,11 @@ class _SideDrawerState extends State<SideDrawer> {
                         child: CircleAvatar(
                           radius: 14,
                           backgroundColor: AppTheme.primaryColor,
-                          child: const Icon(Icons.edit, size: 16, color: Colors.black),
+                          child: const Icon(
+                            Icons.edit,
+                            size: 16,
+                            color: Colors.black,
+                          ),
                         ),
                       ),
                     ),
@@ -204,7 +209,11 @@ class _SideDrawerState extends State<SideDrawer> {
                 ),
                 trailing: GestureDetector(
                   onTap: _editMobileNumber,
-                  child: Icon(Icons.edit, color: AppTheme.primaryColor, size: 20),
+                  child: Icon(
+                    Icons.edit,
+                    color: AppTheme.primaryColor,
+                    size: 20,
+                  ),
                 ),
               ),
 
@@ -213,18 +222,29 @@ class _SideDrawerState extends State<SideDrawer> {
               // Menu Items
               _drawerItem(Icons.favorite_border, "Favourites", () {}),
               _drawerItem(Icons.payments_outlined, "Payments", () {}),
-              _drawerItem(Icons.person_add_alt_1_outlined, "Tell your friends", () {}),
-              _drawerItem(Icons.info_outline, "Details sell/buy", () {}),
+              _drawerItem(
+                Icons.person_add_alt_1_outlined,
+                "Tell your friends",
+                () {},
+              ),
+              _drawerItem(Icons.info_outline, "Details sell/buy", () {
+                Navigator.pop(context); // close drawer
+
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const BookingProofsDetailsPage(
+                      bookingId: 2, // <-- replace with REAL booking ID later
+                    ),
+                  ),
+                );
+              }),
 
               // TAB SWITCH
-              _drawerItem(
-                Icons.build_circle_outlined,
-                "Services",
-                () {
-                  widget.onBottomNaviItemTapped(1);
-                  Navigator.pop(context);
-                },
-              ),
+              _drawerItem(Icons.build_circle_outlined, "Services", () {
+                widget.onBottomNaviItemTapped(1);
+                Navigator.pop(context);
+              }),
 
               // LOGOUT
               _drawerItem(
@@ -242,11 +262,7 @@ class _SideDrawerState extends State<SideDrawer> {
             top: 40,
             right: 10,
             child: IconButton(
-              icon: const Icon(
-                Icons.close,
-                color: Colors.black87,
-                size: 28,
-              ),
+              icon: const Icon(Icons.close, color: Colors.black87, size: 28),
               onPressed: () => Navigator.pop(context),
             ),
           ),

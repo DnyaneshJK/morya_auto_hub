@@ -12,6 +12,7 @@ import 'package:morya_cars/theme/app_theme.dart';
 import 'package:morya_cars/screens/side_drawer.dart';
 import 'package:morya_cars/SELL_CARS/book_now.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:morya_cars/SUBSCRIPTION/SubscriptionPage.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -55,8 +56,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       routeType: _BannerRouteType.auction,
     ),
     _BannerItem(
-      title: "Sell Your Car",
-      subtitle: "Get best price instantly",
+      title: "Find Perfect Cars",
+      subtitle: "Luxury, inspected & ready to drive",
       imageUrl: "assets/c2.png",
       routeType: _BannerRouteType.sell,
     ),
@@ -247,14 +248,21 @@ class _DashboardScreenState extends State<DashboardScreen>
           const Icon(Icons.location_on_outlined, color: Color(0xFF5A4632)),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              userCity,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF5A4632),
+            child: GestureDetector(
+              onTap: () {
+                // On ANY tap, retry permission + location fetch
+                setState(() => userCity = "Detecting...");
+                _fetchCityFromGPS();
+              },
+              child: Text(
+                userCity,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF5A4632),
+                ),
+                overflow: TextOverflow.ellipsis,
               ),
-              overflow: TextOverflow.ellipsis,
             ),
           ),
         ],
@@ -279,19 +287,41 @@ class _DashboardScreenState extends State<DashboardScreen>
               itemBuilder: (context, index) {
                 final item = _bannerItems[index];
                 return GestureDetector(
-                  onTap: () {
+                  onTap: () async {
                     if (item.routeType == _BannerRouteType.auction) {
+                      // Auction banner clicked → check subscription
+                      bool allowed = await hasActiveSubscription();
+
+                      if (!allowed) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text("Subscribe to join Live Auctions."),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const SubscriptionPage(),
+                          ),
+                        );
+                        return;
+                      }
+
+                      // ALLOWED → Go to Auctions
                       Navigator.push(
                         context,
                         MaterialPageRoute(builder: (_) => BidListedCarPage()),
                       );
                     } else {
+                      // Sell banner clicked
                       Navigator.push(
                         context,
                         MaterialPageRoute(builder: (_) => SellListedCarPage()),
                       );
                     }
                   },
+
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12.0,
@@ -406,6 +436,12 @@ class _DashboardScreenState extends State<DashboardScreen>
         ],
       ),
     );
+  }
+
+  Future<bool> hasActiveSubscription() async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    int? activePlanId = prefs.getInt("active_plan_id");
+    return activePlanId != null;
   }
 
   Widget _buildSellCardCompact() {
@@ -549,12 +585,31 @@ class _DashboardScreenState extends State<DashboardScreen>
                     MaterialPageRoute(builder: (_) => SellListedCarPage()),
                   );
                 }),
-                _buildBigGridItem("Live Auctions", liveAuctionsImg, () {
+                _buildBigGridItem("Live Auctions", liveAuctionsImg, () async {
+                  bool allowed = await hasActiveSubscription();
+
+                  if (!allowed) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text("Please subscribe to access Auctions."),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const SubscriptionPage(),
+                      ),
+                    );
+                    return;
+                  }
+
                   Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => BidListedCarPage()),
                   );
                 }),
+
                 _buildBigGridItem("My Listings", myListingsImg, () async {
                   final prefs = await SharedPreferences.getInstance();
                   int? userId = prefs.getInt("user_id");
@@ -601,8 +656,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                 }, extraTop: 25),
 
                 _buildBigGridItem("Subscription", subscriptionImg, () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text("Subscription clicked")),
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const SubscriptionPage(),
+                    ),
                   );
                 }, extraTop: 25),
               ],
@@ -716,132 +774,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             scrollDirection: Axis.horizontal,
             itemCount: cars.length,
             itemBuilder: (context, index) {
-              final car = cars[index];
-              final imageUrl =
-                  (car['images'] != null && car['images'].isNotEmpty)
-                  ? "https://mobileapp.moryacars.in/storage/${car['images'][0]['image_path']}"
-                  : null;
-
-              return GestureDetector(
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => BookNowPage(carId: car['id']),
-                  ),
-                ),
-                child: Container(
-                  width: 200,
-                  margin: const EdgeInsets.only(right: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black12.withOpacity(0.04),
-                        blurRadius: 8,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ClipRRect(
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(12),
-                        ),
-                        child: SizedBox(
-                          height: 120,
-                          width: double.infinity,
-                          child: imageUrl != null
-                              ? Image.network(
-                                  imageUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (c, e, s) {
-                                    return Container(
-                                      color: Colors.brown.shade200,
-                                      child: const Center(
-                                        child: Icon(
-                                          Icons.directions_car,
-                                          color: Colors.white,
-                                          size: 40,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                )
-                              : Container(
-                                  color: Colors.brown.shade200,
-                                  child: const Center(
-                                    child: Icon(
-                                      Icons.directions_car,
-                                      color: Colors.white,
-                                      size: 40,
-                                    ),
-                                  ),
-                                ),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              "${car['year'] ?? ''} ${car['make'] ?? ''} ${car['model'] ?? ''}",
-                              style: TextStyle(
-                                color: Colors.brown.shade900,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              "₹ ${car['price'] ?? '-'}",
-                              style: TextStyle(
-                                color: AppTheme.primaryColor,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.speed,
-                                  size: 14,
-                                  color: Colors.brown.shade700,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  "${car['km_driven'] ?? '-'} km",
-                                  style: TextStyle(
-                                    color: Colors.brown.shade700,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Icon(
-                                  Icons.local_gas_station,
-                                  size: 14,
-                                  color: Colors.brown.shade700,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  "${car['fuel_type'] ?? '-'}",
-                                  style: TextStyle(
-                                    color: Colors.brown.shade700,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
+              return _LatestCarCard(car: cars[index]); // 🔥 USE OPTION 2 CARD
             },
           );
         },
@@ -1004,6 +937,223 @@ class _DashboardScreenState extends State<DashboardScreen>
         ],
       ),
     );
+  }
+}
+
+class _LatestCarCard extends StatefulWidget {
+  final dynamic car;
+  const _LatestCarCard({required this.car});
+
+  @override
+  State<_LatestCarCard> createState() => _LatestCarCardState();
+}
+
+class _LatestCarCardState extends State<_LatestCarCard> {
+  List images = [];
+  bool loadingImages = true;
+
+  @override
+  void initState() {
+    super.initState();
+    fetchImages();
+  }
+
+  String formatIndianPrice(dynamic value) {
+    if (value == null) return "--";
+
+    double amount = double.tryParse(value.toString()) ?? 0;
+
+    if (amount >= 10000000) {
+      // Crores (≥ 1 crore)
+      double crore = amount / 10000000;
+      String formatted = crore % 1 == 0
+          ? crore.toInt().toString()
+          : crore.toStringAsFixed(1);
+      return "$formatted Cr";
+    } else if (amount >= 100000) {
+      // Lakhs (≥ 1 lakh)
+      double lakh = amount / 100000;
+      String formatted = lakh % 1 == 0
+          ? lakh.toInt().toString()
+          : lakh.toStringAsFixed(1);
+      return "$formatted Lakh";
+    } else if (amount >= 1000) {
+      // Thousands with Indian commas
+      return _formatWithIndianCommas(amount.toInt());
+    } else {
+      return amount.toInt().toString();
+    }
+  }
+
+  String _formatWithIndianCommas(int number) {
+    String numStr = number.toString();
+    if (numStr.length <= 3) return numStr;
+
+    String lastThree = numStr.substring(numStr.length - 3);
+    String other = numStr.substring(0, numStr.length - 3);
+
+    // Add comma after every 2 digits for the remaining part
+    var result = "";
+    while (other.length > 2) {
+      result = ",${other.substring(other.length - 2)}$result";
+      other = other.substring(0, other.length - 2);
+    }
+
+    return "$other$result,$lastThree";
+  }
+
+  Future<void> fetchImages() async {
+    final id = widget.car['id'];
+
+    try {
+      final res = await http.get(
+        Uri.parse("https://mobileapp.moryacars.in/api/v1/car-listings/$id"),
+        headers: {"Accept": "application/json"},
+      );
+
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        setState(() {
+          images = data['data']['images'] ?? [];
+        });
+      }
+    } catch (e) {
+      print("Error loading car images: $e");
+    }
+
+    setState(() => loadingImages = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final car = widget.car;
+
+    final List<String> imageUrls = images.isNotEmpty
+        ? images.map((img) {
+            final path = img['image_path'] ?? img['image'];
+            return "https://mobileapp.moryacars.in/storage/$path";
+          }).toList()
+        : ["https://mobileapp.moryacars.in/assets/logo.png"];
+
+    return GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => BookNowPage(carId: car['id'])),
+      ),
+      child: Container(
+        width: 200,
+        margin: const EdgeInsets.only(right: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black12.withOpacity(0.04),
+              blurRadius: 8,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // IMAGE
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(12),
+              ),
+              child: SizedBox(
+                height: 120,
+                width: double.infinity,
+                child: loadingImages
+                    ? const Center(
+                        child: CircularProgressIndicator(color: Colors.amber),
+                      )
+                    : Image.network(
+                        imageUrls.first,
+                        fit: BoxFit.cover,
+                        errorBuilder: (c, e, s) {
+                          return Container(
+                            color: Colors.brown.shade200,
+                            child: const Center(
+                              child: Icon(
+                                Icons.directions_car,
+                                color: Colors.white,
+                                size: 40,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ),
+
+            // INFO
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "${car['year']} ${car['make']} ${car['model']}",
+                    style: TextStyle(
+                      color: Colors.brown.shade900,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    "₹ ${formatIndianPrice(car['price'])}",
+                    style: TextStyle(
+                      color: AppTheme.primaryColor,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 18,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(Icons.speed, size: 14, color: Colors.brown.shade700),
+                      const SizedBox(width: 6),
+                      Text(
+                        "${car['km_driven']} km",
+                        style: TextStyle(
+                          color: Colors.brown.shade700,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Icon(
+                        Icons.local_gas_station,
+                        size: 14,
+                        color: Colors.brown.shade700,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        car['fuel_type'] ?? '-',
+                        style: TextStyle(
+                          color: Colors.brown.shade700,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String cleanPrice(String price) {
+    // remove anything after decimal
+    if (price.contains(".")) {
+      return price.split(".").first;
+    }
+    return price;
   }
 }
 

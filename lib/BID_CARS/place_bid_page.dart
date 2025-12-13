@@ -1,27 +1,21 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:video_player/video_player.dart';
 import 'package:morya_cars/theme/app_theme.dart';
-import 'package:morya_cars/bid.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 class PlaceBidPage extends StatefulWidget {
-  final String brand;
-  final String model;
-  final String year;
-  final String kmDriven;
-  final String fuelType;
-  final List<String> imagePaths;
-  final double initialPrice;
+  final int auctionId; // used for bidding
+  final int carListingId; // used ONLY for images
+  final double currentBid;
 
   const PlaceBidPage({
     super.key,
-    required this.brand,
-    required this.model,
-    required this.year,
-    required this.kmDriven,
-    required this.fuelType,
-    required this.imagePaths,
-    required this.initialPrice,
+    required this.auctionId,
+    required this.carListingId,
+    required this.currentBid,
   });
 
   @override
@@ -31,77 +25,164 @@ class PlaceBidPage extends StatefulWidget {
 class _PlaceBidPageState extends State<PlaceBidPage> {
   final PageController _pageController = PageController();
   final TextEditingController _bidController = TextEditingController();
-  int _currentPage = 0;
-  bool isFavorite = false;
 
-  late double highestBid;
-  late List<Bid> bids;
+  int _currentPage = 0;
+  double highestBid = 0;
+  bool isSubmitting = false;
+
+  // image array loaded from backend
+  List<dynamic> carImages = [];
+  bool loadingImages = true;
+
+  // bid history
+  List<Map<String, dynamic>> bidHistory = [];
+
+  final double minIncrement = 500;
+  final String baseUrl = "https://mobileapp.moryacars.in/api/v1";
 
   @override
   void initState() {
     super.initState();
-    bids = [Bid(bidderName: 'Starting Bid', amount: widget.initialPrice)];
-    _sortBids();
+
+    highestBid = widget.currentBid;
+    bidHistory.add({"name": "Starting Bid", "amount": widget.currentBid});
+
+    _loadImages(); // load REAL images for the car
   }
 
-  void _sortBids() {
-    bids.sort((a, b) => b.amount.compareTo(a.amount));
-    highestBid = bids.first.amount;
+  // ----------------------------------------------------------
+  // FETCH CAR IMAGES USING carListingId
+  // ----------------------------------------------------------
+  Future<void> _loadImages() async {
+    final url = Uri.parse("$baseUrl/car-listings/${widget.carListingId}");
+
+    try {
+      final response = await http.get(url);
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        final data = decoded["data"];
+
+        setState(() {
+          carImages = data["images"] ?? [];
+          loadingImages = false;
+        });
+      } else {
+        loadingImages = false;
+        setState(() {});
+      }
+    } catch (e) {
+      loadingImages = false;
+      setState(() {});
+    }
   }
 
-  void _placeBid() {
-    final enteredBid = double.tryParse(_bidController.text);
-    if (enteredBid == null || enteredBid <= highestBid) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            "Your bid must be higher than ₹${highestBid.toStringAsFixed(2)}",
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
+  // ----------------------------------------------------------
+  // SUBMIT BID (POST /auctions/{auctionId}/bid)
+  // ----------------------------------------------------------
+  Future<void> _submitBid() async {
+    if (isSubmitting) return;
+
+    final bidValue = double.tryParse(_bidController.text);
+    if (bidValue == null) {
+      return _error("Please enter a valid bid amount");
     }
 
-    setState(() {
-      bids.add(Bid(bidderName: "You", amount: enteredBid));
-      _sortBids();
-    });
+    if (bidValue < highestBid + minIncrement) {
+      return _error(
+        "Minimum bid allowed is ₹${(highestBid + minIncrement).toStringAsFixed(0)}",
+      );
+    }
 
-    _bidController.clear();
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString("token");
+
+    if (token == null) {
+      return _error("You must be logged in to place a bid");
+    }
+
+    setState(() => isSubmitting = true);
+
+    final url = Uri.parse("$baseUrl/auctions/${widget.auctionId}/bid");
+
+    try {
+      final response = await http
+          .post(
+            url,
+            headers: {
+              "Authorization": "Bearer $token",
+              "Content-Type": "application/json",
+            },
+            body: jsonEncode({"amount": bidValue}),
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (response.statusCode == 200) {
+        final json = jsonDecode(response.body);
+
+        if (json["status"] == true) {
+          setState(() {
+            highestBid = bidValue;
+            bidHistory.insert(0, {"name": "You", "amount": bidValue});
+            _bidController.clear();
+          });
+
+          _showSuccess(json["message"] ?? "Bid placed successfully!");
+
+          Navigator.pop(context, highestBid);
+        } else {
+          _error(json["message"] ?? "Bid failed");
+        }
+      } else {
+        _error("Bid failed (Code ${response.statusCode})");
+      }
+    } on TimeoutException {
+      _error("Request timed out. Try again.");
+    } on SocketException {
+      _error("No internet connection.");
+    } catch (e) {
+      _error("Unexpected error: $e");
+    }
+
+    if (mounted) setState(() => isSubmitting = false);
   }
 
+  // ----------------------------------------------------------
+  // ERROR + SUCCESS HELPERS
+  // ----------------------------------------------------------
+  void _error(String msg) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.red));
+  }
+
+  void _showSuccess(String msg) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.green));
+  }
+
+  // ----------------------------------------------------------
+  // UI
+  // ----------------------------------------------------------
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFEDE8D0), // Beige
+      backgroundColor: const Color(0xFFEDE8D0),
       appBar: AppBar(
         backgroundColor: const Color(0xFFEDE8D0),
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios, color: Color(0xFF5A4632)),
-          onPressed: () => Navigator.pop(context, highestBid),
+          onPressed: () => Navigator.pop(context),
         ),
-        title: Text(
-          "${widget.brand} ${widget.model}",
-          style: const TextStyle(
+        title: const Text(
+          "Place Your Bid",
+          style: TextStyle(
             color: Color(0xFF5A4632),
             fontWeight: FontWeight.bold,
           ),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.share_outlined, color: Color(0xFF5A4632)),
-            onPressed: () {},
-          ),
-          IconButton(
-            icon: Icon(
-              isFavorite ? Icons.favorite : Icons.favorite_border,
-              color: AppTheme.primaryColor,
-            ),
-            onPressed: () => setState(() => isFavorite = !isFavorite),
-          ),
-        ],
       ),
 
       body: SingleChildScrollView(
@@ -109,156 +190,74 @@ class _PlaceBidPageState extends State<PlaceBidPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // MEDIA CAROUSEL
-            _buildMediaCarousel(),
-            const SizedBox(height: 10),
-            if (widget.imagePaths.length > 1) _buildIndicators(),
-            const SizedBox(height: 16),
-
-            // TITLE
-            Text(
-              "${widget.year} ${widget.brand} ${widget.model}",
-              style: const TextStyle(
-                color: Color(0xFF5A4632),
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-
+            _carousel(),
             const SizedBox(height: 20),
 
-            // CURRENT BID
             const Text(
-              "Current Bid Price",
+              "Current Highest Bid",
               style: TextStyle(color: Colors.black54, fontSize: 14),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 5),
+
             Text(
-              "₹${highestBid.toStringAsFixed(2)}",
+              "₹ ${highestBid.toStringAsFixed(0)}",
               style: TextStyle(
                 color: AppTheme.primaryColor,
                 fontSize: 30,
                 fontWeight: FontWeight.w900,
               ),
             ),
-
             const SizedBox(height: 20),
 
-            // BID HISTORY
-            _buildBidList(),
-
+            _bidHistorySection(),
             const SizedBox(height: 20),
 
-            // INPUT FIELD
-            _buildBidInput(),
+            _bidInput(),
+            const SizedBox(height: 25),
 
-            const SizedBox(height: 18),
-
-            // PLACE BID BUTTON
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: _placeBid,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primaryColor,
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: const Text(
-                  "PLACE BID",
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 20),
+            _submitBidButton(),
+            const SizedBox(height: 30),
           ],
         ),
       ),
     );
   }
 
-  // ------------------ MEDIA CAROUSEL ------------------
-  Widget _buildMediaCarousel() {
+  // ----------------------------------------------------------
+  // CAROUSEL
+  // ----------------------------------------------------------
+  Widget _carousel() {
     return Container(
       height: 230,
       decoration: BoxDecoration(
-        color: const Color(0xFF5A4632).withOpacity(0.08),
+        color: const Color(0xFF5A4632).withOpacity(0.06),
         borderRadius: BorderRadius.circular(20),
       ),
       child: PageView.builder(
         controller: _pageController,
-        itemCount: widget.imagePaths.length,
+        itemCount: loadingImages ? 1 : carImages.length,
         onPageChanged: (i) => setState(() => _currentPage = i),
-        itemBuilder: (_, i) => _MediaItem(filePath: widget.imagePaths[i]),
-      ),
-    );
-  }
+        itemBuilder: (_, index) {
+          if (loadingImages) {
+            return const Center(child: CircularProgressIndicator());
+          }
 
-  // ------------------ INDICATORS ------------------
-  Widget _buildIndicators() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: List.generate(widget.imagePaths.length, (i) {
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          height: 8,
-          width: i == _currentPage ? 24 : 8,
-          margin: const EdgeInsets.symmetric(horizontal: 4),
-          decoration: BoxDecoration(
-            color: i == _currentPage ? AppTheme.primaryColor : Colors.black38,
-            borderRadius: BorderRadius.circular(4),
-          ),
-        );
-      }),
-    );
-  }
+          if (carImages.isEmpty) {
+            return const Center(
+              child: Icon(Icons.image_not_supported, size: 50),
+            );
+          }
 
-  // ------------------ BID LIST ------------------
-  Widget _buildBidList() {
-    return Container(
-      height: 150,
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(12)),
-      child: ListView.builder(
-        itemCount: bids.length,
-        itemBuilder: (_, i) {
-          final bid = bids[i];
-          return Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.08),
-                  blurRadius: 6,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  bid.bidderName,
-                  style: const TextStyle(
-                    color: Color(0xFF5A4632),
-                    fontSize: 16,
-                  ),
-                ),
-                Text(
-                  "₹${bid.amount.toStringAsFixed(2)}",
-                  style: TextStyle(
-                    color: AppTheme.primaryColor,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
+          final imgUrl =
+              "https://mobileapp.moryacars.in/storage/${carImages[index]["image_path"]}";
+
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Image.network(
+              imgUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) =>
+                  const Center(child: Icon(Icons.broken_image, size: 40)),
             ),
           );
         },
@@ -266,103 +265,111 @@ class _PlaceBidPageState extends State<PlaceBidPage> {
     );
   }
 
-  // ------------------ INPUT FIELD ------------------
-  Widget _buildBidInput() {
+  // ----------------------------------------------------------
+  Widget _bidHistorySection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          "Bid History",
+          style: TextStyle(
+            color: Color(0xFF5A4632),
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        SizedBox(
+          height: 150,
+          child: ListView.builder(
+            itemCount: bidHistory.length,
+            itemBuilder: (_, i) {
+              final entry = bidHistory[i];
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.08),
+                      blurRadius: 6,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      entry["name"],
+                      style: const TextStyle(
+                        color: Color(0xFF5A4632),
+                        fontSize: 16,
+                      ),
+                    ),
+                    Text(
+                      "₹ ${entry["amount"].toStringAsFixed(0)}",
+                      style: TextStyle(
+                        color: AppTheme.primaryColor,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ----------------------------------------------------------
+  Widget _bidInput() {
     return TextField(
       controller: _bidController,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      style: const TextStyle(color: Colors.black, fontSize: 18),
+      keyboardType: TextInputType.number,
+      style: const TextStyle(fontSize: 18),
       decoration: InputDecoration(
-        hintText: "Enter your bid price...",
-        hintStyle: const TextStyle(color: Colors.black45),
+        hintText:
+            "Enter at least ₹ ${(highestBid + minIncrement).toStringAsFixed(0)}",
+        prefixText: "₹ ",
         filled: true,
         fillColor: Colors.white,
-        prefixText: "₹ ",
-        prefixStyle: TextStyle(
-          color: AppTheme.primaryColor,
-          fontSize: 18,
-          fontWeight: FontWeight.bold,
-        ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
         ),
       ),
     );
   }
-}
 
-// ------------------ MEDIA ITEM (IMAGE + VIDEO) ------------------
-class _MediaItem extends StatefulWidget {
-  final String filePath;
-
-  const _MediaItem({required this.filePath});
-
-  @override
-  State<_MediaItem> createState() => _MediaItemState();
-}
-
-class _MediaItemState extends State<_MediaItem> {
-  VideoPlayerController? _controller;
-  bool _isVideo = false;
-  bool _isPlaying = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final ext = widget.filePath.toLowerCase();
-    _isVideo = ['.mp4', '.mov', '.avi', '.mkv'].any((s) => ext.endsWith(s));
-
-    if (_isVideo) {
-      _controller = VideoPlayerController.file(File(widget.filePath))
-        ..initialize().then((_) => setState(() {}))
-        ..setLooping(true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  void _toggle() {
-    if (_controller == null) return;
-    setState(() {
-      _isPlaying = !_isPlaying;
-      _isPlaying ? _controller!.play() : _controller!.pause();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: _isVideo
-          ? (_controller?.value.isInitialized ?? false)
-                ? Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      AspectRatio(
-                        aspectRatio: _controller!.value.aspectRatio,
-                        child: VideoPlayer(_controller!),
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          _isPlaying
-                              ? Icons.pause_circle_filled
-                              : Icons.play_circle_fill,
-                          size: 60,
-                          color: Colors.white.withOpacity(0.8),
-                        ),
-                        onPressed: _toggle,
-                      ),
-                    ],
-                  )
-                : const Center(
-                    child: CircularProgressIndicator(color: Colors.amber),
-                  )
-          : Image.file(File(widget.filePath), fit: BoxFit.cover),
+  // ----------------------------------------------------------
+  Widget _submitBidButton() {
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton(
+        onPressed: isSubmitting ? null : _submitBid,
+        style: ElevatedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          backgroundColor: AppTheme.primaryColor,
+          foregroundColor: Colors.black,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        child: isSubmitting
+            ? const CircularProgressIndicator(color: Colors.black)
+            : const Text(
+                "PLACE BID",
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+      ),
     );
   }
 }

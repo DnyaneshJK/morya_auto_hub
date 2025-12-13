@@ -44,8 +44,27 @@ class _SellTimingScreenState extends State<SellTimingScreen> {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+
+        final raw = data['data'];
+
+        // ---- FIXED & CLEAN ----
+        // Convert to list & sort with correct type safety
+        if (raw['images'] != null && raw['images'] is List) {
+          List<Map<String, dynamic>> imgs = List<Map<String, dynamic>>.from(
+            raw['images'],
+          );
+
+          imgs.sort((a, b) {
+            final ai = int.tryParse(a['is_primary'].toString()) ?? 0;
+            final bi = int.tryParse(b['is_primary'].toString()) ?? 0;
+            return bi.compareTo(ai); // PRIMARY FIRST
+          });
+
+          raw['images'] = imgs; // replace sorted images
+        }
+
         setState(() {
-          carData = data['data'];
+          carData = raw;
           isLoading = false;
         });
       } else {
@@ -54,12 +73,6 @@ class _SellTimingScreenState extends State<SellTimingScreen> {
     } catch (e) {
       setState(() => isLoading = false);
     }
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
   }
 
   @override
@@ -152,10 +165,8 @@ class _SellTimingScreenState extends State<SellTimingScreen> {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (_) => CarPriceResultScreen(
-                                carId: widget.carId,
-                                sellTiming: selectedOption!,
-                              ),
+                              builder: (_) =>
+                                  CarPriceResultScreen(carId: widget.carId),
                             ),
                           );
                         });
@@ -363,3 +374,4 @@ class _SellTimingScreenState extends State<SellTimingScreen> {
     );
   }
 }
+//fetchCarDetails()

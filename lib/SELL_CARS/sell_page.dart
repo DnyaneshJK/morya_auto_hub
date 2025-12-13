@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:morya_cars/SELL_CARS/car_details_screen.dart';
 import 'package:morya_cars/theme/app_theme.dart';
 
@@ -7,6 +8,91 @@ class SellCarPage extends StatefulWidget {
 
   @override
   State<SellCarPage> createState() => _SellCarPageState();
+}
+
+class CarNumberInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    String cleaned = newValue.text.toUpperCase().replaceAll(
+      RegExp(r'[^A-Z0-9]'),
+      '',
+    );
+
+    // --- ACCEPTABLE PATTERNS ---
+    final modern = RegExp(r'^[A-Z]{2}\d{2}[A-Z]{2}\d{4}$'); // AA00AA0000
+    final old1 = RegExp(r'^[A-Z]{2}\d{2}\d{4}$'); // AA00 0000
+    final old2 = RegExp(r'^[A-Z]{2}\d{2}[A-Z]{1}\d{4}$'); // AA00A0000
+    final old3 = RegExp(r'^[A-Z]{3}\d{4}$'); // AAA0000
+
+    // Reject input longer than 10 (modern) or 7 (old3)
+    if (cleaned.length > 10) {
+      cleaned = cleaned.substring(0, 10);
+    }
+
+    // If cleaned text does NOT match any allowed pattern prefix → reject
+    if (!_matchesAllowedPrefix(cleaned)) {
+      return oldValue;
+    }
+
+    // --- FORMATTING OUTPUT ---
+    String formatted = _format(cleaned);
+
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+
+  // Check if current input can still become a valid format
+  bool _matchesAllowedPrefix(String s) {
+    final patterns = [
+      RegExp(r'^[A-Z]{0,2}$'), // State code typing
+      RegExp(r'^[A-Z]{2}\d{0,2}$'), // AA00...
+      RegExp(r'^[A-Z]{2}\d{2}[A-Z]{0,2}$'), // AA00A / AA00AA...
+      RegExp(r'^[A-Z]{2}\d{2}[A-Z]{2}\d{0,4}$'), // AA00AA0000
+
+      RegExp(r'^[A-Z]{2}\d{0,2}$'), // Old1
+      RegExp(r'^[A-Z]{2}\d{2}\d{0,4}$'), // AA00 0000
+
+      RegExp(r'^[A-Z]{2}\d{2}[A-Z]{0,1}\d{0,4}$'), // AA00A0000
+
+      RegExp(r'^[A-Z]{0,3}$'), // AAA beginning
+      RegExp(r'^[A-Z]{3}\d{0,4}$'), // AAA0000
+    ];
+
+    return patterns.any((p) => p.hasMatch(s));
+  }
+
+  // Format based on detected pattern
+  String _format(String s) {
+    // Modern → AA00 AA 0000
+    if (RegExp(r'^[A-Z]{2}\d{2}[A-Z]{2}\d{4}$').hasMatch(s)) {
+      return "${s.substring(0, 2)}${s.substring(2, 4)} "
+          "${s.substring(4, 6)} ${s.substring(6)}";
+    }
+
+    // Old1 → AA 00 0000
+    if (RegExp(r'^[A-Z]{2}\d{2}\d{4}$').hasMatch(s)) {
+      return "${s.substring(0, 2)} ${s.substring(2, 4)} ${s.substring(4)}";
+    }
+
+    // Old2 → AA 00 A 0000
+    if (RegExp(r'^[A-Z]{2}\d{2}[A-Z]{1}\d{4}$').hasMatch(s)) {
+      return "${s.substring(0, 2)} ${s.substring(2, 4)} "
+          "${s.substring(4, 5)} ${s.substring(5)}";
+    }
+
+    // Old3 → AAA 0000
+    if (RegExp(r'^[A-Z]{3}\d{4}$').hasMatch(s)) {
+      return "${s.substring(0, 3)} ${s.substring(3)}";
+    }
+
+    // Fallback → no spaces until valid
+    return s;
+  }
 }
 
 class _SellCarPageState extends State<SellCarPage> {
@@ -33,13 +119,53 @@ class _SellCarPageState extends State<SellCarPage> {
   ];
 
   final List<String> otherBrands = [
-    "Ashok Leyland", "Aston Martin", "BAJAJ", "Bentley", "Bugatti", "BYD",
-    "CADILLAC", "CITROEN", "CHRYSLER", "Daewoo", "Datsun", "DC", "EICHER",
-    "Ferrari", "Fiat", "Force Motors", "Hindustan Motors", "HUMMER", "ICML",
-    "ISUZU", "Jaguar", "Jeep", "Kia", "Lamborghini", "Landrover", "Lexus",
-    "Mahindra Renault", "Maserati", "Maybach", "Mercedes Benz", "MG", "Mini",
-    "Mitsubishi", "Nissan", "Opel", "PMV", "Porsche", "Premier", "Rolls Royce",
-    "ROVAR", "San", "Skoda", "SMPIL", "Ssangyong", "Subaru", "Volvo", "WILLYS",
+    "Ashok Leyland",
+    "Aston Martin",
+    "BAJAJ",
+    "Bentley",
+    "Bugatti",
+    "BYD",
+    "CADILLAC",
+    "CITROEN",
+    "CHRYSLER",
+    "Daewoo",
+    "Datsun",
+    "DC",
+    "EICHER",
+    "Ferrari",
+    "Fiat",
+    "Force Motors",
+    "Hindustan Motors",
+    "HUMMER",
+    "ICML",
+    "ISUZU",
+    "Jaguar",
+    "Jeep",
+    "Kia",
+    "Lamborghini",
+    "Landrover",
+    "Lexus",
+    "Mahindra Renault",
+    "Maserati",
+    "Maybach",
+    "Mercedes Benz",
+    "MG",
+    "Mini",
+    "Mitsubishi",
+    "Nissan",
+    "Opel",
+    "PMV",
+    "Porsche",
+    "Premier",
+    "Rolls Royce",
+    "ROVAR",
+    "San",
+    "Skoda",
+    "SMPIL",
+    "Ssangyong",
+    "Subaru",
+    "Volvo",
+    "WILLYS",
   ];
 
   @override
@@ -56,16 +182,6 @@ class _SellCarPageState extends State<SellCarPage> {
     super.dispose();
   }
 
-  // ⭐ Correct auto-format → MH02 AB 1234
-  String _formatCarNumber(String input) {
-    String cleaned = input.replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
-
-    if (cleaned.length > 4) cleaned = cleaned.replaceRange(4, 4, ' ');
-    if (cleaned.length > 7) cleaned = cleaned.replaceRange(7, 7, ' ');
-
-    return cleaned.toUpperCase();
-  }
-
   void _checkAutoNavigation() {
     if (_isNavigating) return;
 
@@ -74,8 +190,11 @@ class _SellCarPageState extends State<SellCarPage> {
     }
   }
 
+  // ✅ FINAL strict validation
   bool _isCarNumberValid(String number) {
-    final regex = RegExp(r'^[A-Z]{2}[0-9]{2}\s?[A-Z]{1,2}\s?[0-9]{4}$');
+    final regex = RegExp(
+      r'^[A-Z]{2}[0-9]{2} [A-Z]{2} [0-9]{4}$',
+    ); // EXCAT MH02 AB 1234
     return regex.hasMatch(number.toUpperCase());
   }
 
@@ -95,6 +214,7 @@ class _SellCarPageState extends State<SellCarPage> {
       );
       return;
     }
+    ScaffoldMessenger.of(context).clearSnackBars();
 
     _isNavigating = true;
     _carNumberController.removeListener(_checkAutoNavigation);
@@ -147,14 +267,12 @@ class _SellCarPageState extends State<SellCarPage> {
         centerTitle: true,
         iconTheme: const IconThemeData(color: Color(0xFF5A4632)),
       ),
-
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-
               // 🔍 Search Bar
               TextField(
                 controller: _searchController,
@@ -174,30 +292,29 @@ class _SellCarPageState extends State<SellCarPage> {
 
               const SizedBox(height: 20),
 
-              // 🚗 Car Number Input (Correct format + Backspace fix)
+              // 🚗 Car Number Input (STRICT format)
               TextField(
                 controller: _carNumberController,
-                style: const TextStyle(color: Colors.black),
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(13), // MH02 AB 1234 = 13
+                  CarNumberInputFormatter(),
+                ],
                 textCapitalization: TextCapitalization.characters,
+                keyboardType: TextInputType.visiblePassword,
+                style: const TextStyle(color: Colors.black),
                 decoration: InputDecoration(
                   hintText: "(e.g. MH02 AB 1234)",
                   labelText: "Enter your car number",
+                  counterText: "", // hide maxLength counter
                   filled: true,
                   fillColor: Colors.white,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                onChanged: (value) {
-                  final formatted = _formatCarNumber(value);
-
-                  _carNumberController.value = TextEditingValue(
-                    text: formatted,
-                    selection: TextSelection.collapsed(
-                        offset: formatted.length),
-                  );
-
+                onChanged: (_) {
                   setState(() {});
+                  _checkAutoNavigation();
                 },
               ),
 
@@ -215,7 +332,6 @@ class _SellCarPageState extends State<SellCarPage> {
 
               const SizedBox(height: 12),
 
-              // ⭐ FIXED GRID SIZE (ALL BOXES SAME)
               GridView.builder(
                 itemCount: filteredPopular.length,
                 shrinkWrap: true,
@@ -274,7 +390,6 @@ class _SellCarPageState extends State<SellCarPage> {
                             ],
                           ),
                         ),
-
                         if (isSelected)
                           const Positioned(
                             right: 6,
@@ -315,7 +430,6 @@ class _SellCarPageState extends State<SellCarPage> {
                   return Column(
                     children: [
                       const Divider(color: Colors.black26),
-
                       ListTile(
                         title: Text(
                           brand,
@@ -326,8 +440,10 @@ class _SellCarPageState extends State<SellCarPage> {
                           ),
                         ),
                         trailing: isSelected
-                            ? const Icon(Icons.check_circle,
-                                color: Colors.green)
+                            ? const Icon(
+                                Icons.check_circle,
+                                color: Colors.green,
+                              )
                             : null,
                         onTap: () {
                           setState(() {
@@ -337,7 +453,6 @@ class _SellCarPageState extends State<SellCarPage> {
                           _checkAutoNavigation();
                         },
                       ),
-
                       const Divider(color: Colors.black26),
                     ],
                   );

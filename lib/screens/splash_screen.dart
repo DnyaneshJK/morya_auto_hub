@@ -32,10 +32,14 @@ class _SplashScreenState extends State<SplashScreen>
     super.initState();
 
     // --- Logo fade-in animation ---
-    _logoController =
-        AnimationController(vsync: this, duration: const Duration(seconds: 2));
-    _fadeAnimation =
-        CurvedAnimation(parent: _logoController, curve: Curves.easeInOut);
+    _logoController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    );
+    _fadeAnimation = CurvedAnimation(
+      parent: _logoController,
+      curve: Curves.easeInOut,
+    );
     _logoController.forward();
 
     // --- After 3s, play video ---
@@ -58,8 +62,7 @@ class _SplashScreenState extends State<SplashScreen>
     // Navigate after video ends
     _videoController.addListener(() async {
       if (_videoController.value.isInitialized &&
-          _videoController.value.position >=
-              _videoController.value.duration) {
+          _videoController.value.position >= _videoController.value.duration) {
         await _navigateNext();
       }
     });
@@ -68,33 +71,29 @@ class _SplashScreenState extends State<SplashScreen>
   Future<void> _navigateNext() async {
     final prefs = await SharedPreferences.getInstance();
 
-    // Default fallback (avoid null errors)
+    // READ TOKEN (true source of login)
+    final token = prefs.getString('token');
+
     Widget nextPage = const GetStartedScreen();
 
-    try {
-      if (widget.isFirstLaunch) {
-        await prefs.setBool('isFirstLaunch', false);
-        nextPage = const GetStartedScreen();
-      } else if (widget.isLoggedIn) {
-        nextPage = const DashboardScreen();
-      } else {
-        nextPage = const GetStartedScreen();
-      }
-
-      // Reset splash flag
-      await prefs.setBool('showSplashNextTime', false);
-    } catch (e) {
-      debugPrint("SplashScreen error deciding next page: $e");
+    if (widget.isFirstLaunch) {
+      await prefs.setBool('isFirstLaunch', false);
+      nextPage = const GetStartedScreen();
+    } else if (token != null && token.isNotEmpty) {
+      nextPage = const DashboardScreen();
+    } else {
+      nextPage = const GetStartedScreen();
     }
 
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(PageRouteBuilder(
-      transitionDuration: const Duration(milliseconds: 800),
-      pageBuilder: (context, animation, secondaryAnimation) => FadeTransition(
-        opacity: animation,
-        child: nextPage,
+
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 800),
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            FadeTransition(opacity: animation, child: nextPage),
       ),
-    ));
+    );
   }
 
   @override
@@ -132,11 +131,11 @@ class _SplashScreenState extends State<SplashScreen>
                 ),
               )
             : (_videoController.value.isInitialized
-                ? AspectRatio(
-                    aspectRatio: _videoController.value.aspectRatio,
-                    child: VideoPlayer(_videoController),
-                  )
-                : const SizedBox()), // 👈 Empty box instead of loader
+                  ? AspectRatio(
+                      aspectRatio: _videoController.value.aspectRatio,
+                      child: VideoPlayer(_videoController),
+                    )
+                  : const SizedBox()), // 👈 Empty box instead of loader
       ),
     );
   }

@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:morya_cars/SELL_CARS/image_preview_page.dart';
 import 'package:morya_cars/theme/app_theme.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:morya_cars/screens/dashboard_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:intl/intl.dart';
 
 class BookNowPage extends StatefulWidget {
   final int carId;
@@ -51,10 +55,102 @@ class _BookNowPageState extends State<BookNowPage> {
     }
   }
 
+  String maskRegistrationNumber(String? regNum) {
+    if (regNum == null || regNum.isEmpty) return "--";
+
+    // Remove all spaces to normalize
+    String clean = regNum.replaceAll(" ", "");
+
+    // Show only first 2 letters
+    String shown = clean.substring(0, 2).toUpperCase();
+
+    // Mask remaining characters
+    int maskCount = clean.length - 2;
+    String masked = "X" * maskCount;
+
+    // Combine
+    String finalMasked = shown + masked;
+
+    // Format like MHXX XX XXXX
+    if (finalMasked.length >= 10) {
+      return finalMasked.replaceAllMapped(
+        RegExp(r"(.{4})(.{2})(.{4})"),
+        (m) => "${m[1]} ${m[2]} ${m[3]}",
+      );
+    }
+
+    return finalMasked; // fallback
+  }
+
+  // -------------------------------------------------------------------
+  // ✅ UPDATED BOOKING API (Backend handles booking_status automatically)
+  // -------------------------------------------------------------------
+  Future<void> createBooking() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int? userId = prefs.getInt("user_id"); // ✅ Fetch logged-in user ID
+
+    if (userId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Colors.red,
+          content: Text("Please login first"),
+        ),
+      );
+      return;
+    }
+
+    final url = Uri.parse("https://mobileapp.moryacars.in/api/v1/bookings");
+
+    try {
+      final response = await http.post(
+        url,
+        headers: {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+        },
+        body: jsonEncode({
+          "user_id": userId,
+          "car_listing_id": widget.carId,
+          "booking_amount": 5000,
+        }),
+      );
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Colors.green,
+            content: Text("Booking successful!"),
+          ),
+        );
+
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => DashboardScreen()),
+          (route) => false,
+        );
+      } else {
+        print("Booking failed: ${response.body}");
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Colors.red,
+            content: Text("Booking failed. Try again."),
+          ),
+        );
+      }
+    } catch (e) {
+      print("Booking Error: $e");
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: Colors.red, content: Text("Error: $e")),
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFEDE8D0), // NEW BACKGROUND
+      backgroundColor: const Color(0xFFEDE8D0),
+
       appBar: AppBar(
         backgroundColor: const Color(0xFFEDE8D0),
         elevation: 0,
@@ -83,7 +179,7 @@ class _BookNowPageState extends State<BookNowPage> {
             onPressed: () {
               if (carData != null) {
                 Share.share(
-                  "Check out this ${carData!['make']} ${carData!['model']} listed for ₹${carData!['price']} on Morya Cars!",
+                  "Check out this ${carData!['make']} ${carData!['model']} listed for ₹₹ ${formatPrice(carData!['price'])}} on Morya Cars!",
                 );
               }
             },
@@ -110,20 +206,19 @@ class _BookNowPageState extends State<BookNowPage> {
                   _buildPageIndicators(),
                   const SizedBox(height: 20),
 
-                  // CAR TITLE
                   Text(
-                    "${carData!['make'] ?? ''} ${carData!['model'] ?? ''}",
+                    "${carData!['make'] ?? ''} ${carData!['model'] ?? '--'}",
                     style: const TextStyle(
                       color: Color(0xFF5A4632),
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
+
                   const SizedBox(height: 5),
 
-                  // PRICE
                   Text(
-                    "₹ ${carData!['price'] ?? '--'}",
+                    "₹ ${formatPrice(carData!['price'])}",
                     style: TextStyle(
                       color: AppTheme.primaryColor,
                       fontSize: 32,
@@ -133,7 +228,6 @@ class _BookNowPageState extends State<BookNowPage> {
                   ),
 
                   const SizedBox(height: 24),
-
                   const Text(
                     "Overview",
                     style: TextStyle(
@@ -142,15 +236,15 @@ class _BookNowPageState extends State<BookNowPage> {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-
                   const SizedBox(height: 16),
+
                   _buildOverviewGrid(),
 
-                  const SizedBox(height: 30),
+                  const SizedBox(height: 16),
 
                   Center(
                     child: Text(
-                      "₹ ${carData!['price'] ?? '--'}",
+                      "₹ ${formatPrice(carData!['price'])}",
                       style: TextStyle(
                         color: AppTheme.primaryColor,
                         fontSize: 32,
@@ -160,16 +254,43 @@ class _BookNowPageState extends State<BookNowPage> {
                     ),
                   ),
 
-                  const SizedBox(height: 25),
+                  const SizedBox(height: 16),//between price and button
 
-                  _buildButton("BOOK NOW", AppTheme.primaryColor, Colors.black),
+                  _buildButton(
+                    "BOOK NOW",
+                    AppTheme.primaryColor,
+                    Colors.black,
+                    onTap: () => createBooking(),
+                  ),
+                  const SizedBox(height: 20),
                 ],
               ),
             ),
     );
   }
+  // -------------------------------------------------------------------
+  // PRICE FORMATTER
+  // -------------------------------------------------------------------
+  String formatPrice(dynamic value) {
+    if (value == null) return "--";
 
-  // 🖼 MEDIA CAROUSEL
+    // Convert everything to double first
+    double price = double.tryParse(value.toString()) ?? 0.0;
+
+    // Round to nearest rupee (remove decimals)
+    int roundedPrice = price.round();
+
+    final formatter = NumberFormat.currency(
+      locale: "en_IN",
+      symbol: "",
+      decimalDigits: 0,
+    );
+
+    return formatter.format(roundedPrice); // e.g., 17,546
+  }
+
+  // --------------------- UI BELOW THIS IS UNCHANGED ---------------------
+
   Widget _buildMediaCarousel() {
     final images = carData?['images'] ?? [];
 
@@ -208,16 +329,37 @@ class _BookNowPageState extends State<BookNowPage> {
 
               return ClipRRect(
                 borderRadius: BorderRadius.circular(20),
-                child: Image.network(
-                  url,
-                  fit: BoxFit.cover,
-                  width: double.infinity,
+                child: GestureDetector(
+                  onTap: () {
+                    final images = carData?['images'] ?? [];
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ImagePreviewPage(
+                          images: images
+                              .map<String>(
+                                (img) =>
+                                    "https://mobileapp.moryacars.in/storage/${img['image_path']}",
+                              )
+                              .toList(),
+                          initialIndex: index,
+                        ),
+                      ),
+                    );
+                  },
+                  child: Hero(
+                    tag: url,
+                    child: Image.network(
+                      url,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                    ),
+                  ),
                 ),
               );
             },
           ),
 
-          // arrows
           if (images.length > 1)
             _carouselArrow(
               Icons.arrow_back_ios,
@@ -227,6 +369,7 @@ class _BookNowPageState extends State<BookNowPage> {
                 curve: Curves.easeIn,
               ),
             ),
+
           if (images.length > 1)
             _carouselArrow(
               Icons.arrow_forward_ios,
@@ -255,7 +398,6 @@ class _BookNowPageState extends State<BookNowPage> {
     );
   }
 
-  // ●●● INDICATORS
   Widget _buildPageIndicators() {
     final images = carData?['images'] ?? [];
     if (images.length <= 1) return const SizedBox.shrink();
@@ -280,54 +422,64 @@ class _BookNowPageState extends State<BookNowPage> {
     );
   }
 
-  // 🧾 OVERVIEW GRID
   Widget _buildOverviewGrid() {
     return GridView.count(
       crossAxisCount: 2,
       crossAxisSpacing: 10,
       mainAxisSpacing: 10,
+      childAspectRatio: 1.4,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       children: [
         _buildInfoCard(
           Icons.speed_outlined,
           "KM Driven",
-          carData!['km_driven']?.toString() ?? '--',
+          carData!['km_driven'].toString(),
         ),
         _buildInfoCard(
           Icons.local_gas_station_outlined,
           "Fuel",
-          carData!['fuel_type'] ?? '--',
+          carData!['fuel_type'],
         ),
         _buildInfoCard(
           Icons.settings_outlined,
           "Transmission",
-          carData!['transmission'] ?? '--',
+          carData!['transmission'],
         ),
         _buildInfoCard(
           Icons.calendar_today_outlined,
           "Year",
-          carData!['year']?.toString() ?? '--',
+          carData!['year'].toString(),
+        ),
+        _buildInfoCard(
+          Icons.directions_car_outlined,
+          "Body Type",
+          carData!['body_type'] ?? "--",
+        ),
+        _buildInfoCard(
+          Icons.report_gmailerrorred_outlined,
+          "Accident",
+          carData!['accident'].toString().toUpperCase(),
         ),
         _buildInfoCard(
           Icons.color_lens_outlined,
           "Color",
-          carData!['color'] ?? '--',
+          carData!['color'].toString().toUpperCase(),
         ),
         _buildInfoCard(
           Icons.person_outline,
           "Owner",
-          carData!['owner_count']?.toString() ?? '--',
+          carData!['owner_count'].toString(),
         ),
         _buildInfoCard(
           Icons.location_on_outlined,
           "City",
-          carData!['registration_city'] ?? '--',
+          carData!['registration_city'],
         ),
         _buildInfoCard(
-          Icons.badge_outlined,
-          "Reg. No",
-          carData!['registration_number'] ?? '--',
+          Icons.flag_outlined,
+          "Reg. State",
+          carData!['registration_state'], // ✅ state instead of number
         ),
       ],
     );
@@ -337,7 +489,7 @@ class _BookNowPageState extends State<BookNowPage> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white, // White card
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -350,11 +502,7 @@ class _BookNowPageState extends State<BookNowPage> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            icon,
-            color: AppTheme.primaryColor, // Gold/Yellow accent
-            size: 28,
-          ),
+          Icon(icon, color: AppTheme.primaryColor, size: 28),
           const SizedBox(height: 8),
           Text(
             title,
@@ -381,12 +529,16 @@ class _BookNowPageState extends State<BookNowPage> {
     );
   }
 
-  // 🟢 BOOK NOW BUTTON
-  Widget _buildButton(String text, Color bg, Color fg) {
+  Widget _buildButton(
+    String text,
+    Color bg,
+    Color fg, {
+    required VoidCallback onTap,
+  }) {
     return SizedBox(
       width: double.infinity,
       child: ElevatedButton(
-        onPressed: () {},
+        onPressed: onTap,
         style: ElevatedButton.styleFrom(
           backgroundColor: bg,
           foregroundColor: fg,

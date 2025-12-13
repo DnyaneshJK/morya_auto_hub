@@ -2,25 +2,25 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:morya_cars/BID_CARS/bid_listed_car_page.dart';
 import 'package:morya_cars/BID_CARS/bid_now.dart' as bid;
+import 'package:morya_cars/SELL_CARS/thank_you_auction_screen.dart';
+import 'package:morya_cars/SELL_CARS/thank_you_sell_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import 'sell_listed_car_page.dart' as sell;
 import 'package:morya_cars/theme/app_theme.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:morya_cars/screens/auth_manager.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:morya_cars/SUBSCRIPTION/SubscriptionPage.dart';
 
 class CarPriceResultScreen extends StatefulWidget {
   final int carId;
-  final String sellTiming;
 
-  const CarPriceResultScreen({
-    super.key,
-    required this.carId,
-    required this.sellTiming,
-  });
+  const CarPriceResultScreen({super.key, required this.carId});
 
   @override
   State<CarPriceResultScreen> createState() => _CarPriceResultScreenState();
@@ -29,63 +29,168 @@ class CarPriceResultScreen extends StatefulWidget {
 class _CarPriceResultScreenState extends State<CarPriceResultScreen> {
   Map<String, dynamic>? carData;
   bool isLoading = true;
+  bool _showAccuracyTip = false;
   int _currentPage = 0;
   bool _isPredicting = false;
   bool _isSelling = false;
   final PageController _pageController = PageController();
+  final TextEditingController userSetPriceController = TextEditingController();
   late final TextEditingController priceController;
 
   final String baseUrl = "https://mobileapp.moryacars.in/api/v1";
 
-  // Your provided key (you asked to use this). Note: this is for the GenerativeModel only.
-  static const String _apiKey = 'AIzaSyCTQq84Nph_-4NVgwpRDkk88iFZM0fBvZY';
+  // NOTE: keep your actual key secure; this mirrors your earlier provided key.
+  static const String _apiKey = 'AIzaSyDB6XfFUkzmr5IEAXNubKMz0c9gTvufdtE';
 
-  final _aiService = GenerativeModel(
-    model: 'gemini-2.0-flash',
-    apiKey: _apiKey,
-  );
+  late final GenerativeModel _aiService;
 
   @override
   void initState() {
     super.initState();
     priceController = TextEditingController();
+    _aiService = GenerativeModel(model: 'gemini-2.0-flash', apiKey: _apiKey);
     fetchCarDetails();
   }
 
+  @override
+  void dispose() {
+    _pageController.dispose();
+    priceController.dispose();
+    userSetPriceController.dispose();
+    super.dispose();
+  }
+
+  // -----------------------
+  // Utilities
+  // -----------------------
+
+  /// Convert a dynamic `is_primary` value (string/int/bool) into boolean primary flag.
+  bool _isPrimary(dynamic v) {
+    if (v == null) return false;
+    if (v is int) return v == 1;
+    if (v is bool) return v;
+    final s = v.toString().toLowerCase();
+    if (s == '1' || s == 'true' || s == 'yes') return true;
+    return false;
+  }
+
+  /// Sort images: primary first, then the rest in original order (stable).
+  List<Map<String, dynamic>> sortImages(List images) {
+    // Defensive: convert to Map list
+    final list = images
+        .map<Map<String, dynamic>>((e) => Map<String, dynamic>.from(e))
+        .toList();
+
+    // stable sort: keep relative order for non-primary
+    list.sort((a, b) {
+      final aPrimary = _isPrimary(a['is_primary']);
+      final bPrimary = _isPrimary(b['is_primary']);
+      if (aPrimary && !bPrimary) return -1;
+      if (!aPrimary && bPrimary) return 1;
+      return 0;
+    });
+
+    // debug print
+    print("------ sortImages() RESULT ------");
+    for (var i in list) {
+      print("${i['image_path']} | is_primary = ${i['is_primary']}");
+    }
+
+    return list;
+  }
+
+  // -----------------------
+  // Fetch & prepare data
+  // -----------------------
+
   Future<void> fetchCarDetails() async {
     setState(() => isLoading = true);
+
     try {
+      // 1️⃣ Fetch car info normally
       final response = await http.get(
-        Uri.parse('$baseUrl/car-listings/${widget.carId}'),
+        Uri.parse("$baseUrl/car-listings/${widget.carId}"),
         headers: {"Accept": "application/json"},
       );
+
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        setState(() {
-          carData = data['data'];
-          isLoading = false;
+        carData = Map<String, dynamic>.from(jsonDecode(response.body)["data"]);
+
+        // 2️⃣ Fetch images from NEW API (primary sorted)
+        final imges = await fetchImages();
+        carData!["images"] = imges;
+
+        // 3️⃣ Ensure carousel jumps to primary index = 0
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_pageController.hasClients) _pageController.jumpToPage(0);
         });
-      } else {
-        setState(() => isLoading = false);
-        debugPrint(
-          'fetchCarDetails failed: ${response.statusCode} ${response.body}',
-        );
       }
     } catch (e) {
-      debugPrint("Error fetching car details: $e");
-      setState(() => isLoading = false);
+      print("❌ fetchCarDetails error: $e");
     }
+
+    setState(() => isLoading = false);
   }
+
+  Future<List<Map<String, dynamic>>> fetchImages() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString("token") ?? "";
+
+    final url = Uri.parse("$baseUrl/car-images/${widget.carId}");
+    print("🔎 FETCH IMAGES → $url");
+
+    final response = await http.get(
+      url,
+      headers: {
+        "Accept": "application/json",
+        "Authorization": "Bearer $token", // ⭐ MUST ADD
+      },
+    );
+
+    print("📌 STATUS: ${response.statusCode}");
+    print("📌 BODY: ${response.body}");
+
+    if (response.statusCode == 200) {
+      final decoded = jsonDecode(response.body);
+
+      if (decoded["data"] is List) {
+        final imgs = List<Map<String, dynamic>>.from(decoded["data"]);
+
+        // sort primary first
+        imgs.sort((a, b) {
+          int aP = a["is_primary"].toString() == "1" ? 1 : 0;
+          int bP = b["is_primary"].toString() == "1" ? 1 : 0;
+          return bP.compareTo(aP);
+        });
+
+        return imgs;
+      }
+    }
+
+    return [];
+  }
+
+  // -----------------------
+  // AI Price Prediction
+  // -----------------------
 
   Future<void> _predictPrice() async {
     if (carData == null) return;
+
     setState(() => _isPredicting = true);
 
     final query =
         """
-You are an expert Indian used-car valuer. Estimate the resale price for this car.
+You are an expert Indian used-car valuer specializing in the Luxury (BMW, Mercedes, Audi, Volvo) segment. Your estimate must be strictly based on current, real-world Indian resale values.
 
-Model: ${carData!['make']} ${carData!['model']}
+## CONSTRAINTS
+1. Luxury Car Rule: Depreciation must be applied. Do not quote ex-showroom price.
+2. Mass Market Cap: If the model is not a confirmed luxury brand, the maximum price **cannot exceed** ₹30 lakh.
+3. Output Format: Return only the predicted price range in Indian Rupees (INR), formatted exactly as: **₹X–₹Y lakh**.
+
+## CAR DATA
+Make: ${carData!['make']}
+Model: ${carData!['model']}
 Year: ${carData!['year']}
 Fuel: ${carData!['fuel_type']}
 Transmission: ${carData!['transmission']}
@@ -93,39 +198,51 @@ KM Driven: ${carData!['km_driven']}
 Owner: ${carData!['owner_count']}
 City: ${carData!['registration_city']}
 Condition: Excellent
-
-Return INR range like ₹X–₹Y lakh only.
 """;
 
     try {
       final response = await _aiService.generateContent([Content.text(query)]);
-      final raw = response.text ?? '';
+      final raw = response.text ?? "";
+
       final cleaned = raw
           .replaceAll(RegExp(r'[^₹0-9\-\–\sLlakhscr]+'), '')
           .trim();
+
       setState(() {
         priceController.text = cleaned.isNotEmpty
             ? cleaned
-            : 'Price not available';
+            : "Price not available";
       });
+
+      // 🔥 Show accuracy tip in a Snackbar (auto disappears)
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            "Click Predict Price again to get the more accurate estimate.",
+            style: TextStyle(fontWeight: FontWeight.w700, color: Colors.black),
+          ),
+          duration: Duration(seconds: 3),
+          backgroundColor: Color(0xFFFFC107),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        ),
+      );
     } catch (e) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('AI Error: $e')));
+      ).showSnackBar(SnackBar(content: Text("AI Error: $e")));
     } finally {
       setState(() => _isPredicting = false);
     }
   }
 
-  @override
-  void dispose() {
-    _pageController.dispose();
-    priceController.dispose();
-    super.dispose();
-  }
+  // -----------------------
+  // Sell / Update listing
+  // -----------------------
 
-  /// Build payload for creating a listing.
-  /// This uses fields from carData when available and the user-entered price.
   Map<String, dynamic> _buildListingPayload() {
     final Map<String, dynamic> payload = {};
 
@@ -133,7 +250,6 @@ Return INR range like ₹X–₹Y lakh only.
       if (carData!['make_id'] != null) payload['make_id'] = carData!['make_id'];
       if (carData!['model_id'] != null)
         payload['model_id'] = carData!['model_id'];
-
       if (carData!['make'] != null)
         payload['make'] = carData!['make'].toString();
       if (carData!['model'] != null)
@@ -159,16 +275,12 @@ Return INR range like ₹X–₹Y lakh only.
         payload['description'] = carData!['description'];
     }
 
-    // parse expected price from user input (allow non-numeric in input)
     final rawPrice = priceController.text.trim();
     final digitsOnly = rawPrice.replaceAll(RegExp(r'[^0-9]'), '');
     final intPrice = int.tryParse(digitsOnly) ?? 0;
     payload['expected_price'] = intPrice;
     payload['price'] = intPrice;
 
-    payload['sell_timing'] = widget.sellTiming;
-
-    // If user info present in carData include it; else backend may infer from token
     if (carData != null && carData!['user_id'] != null) {
       payload['user_id'] = carData!['user_id'];
     }
@@ -176,9 +288,79 @@ Return INR range like ₹X–₹Y lakh only.
     return payload;
   }
 
-  /// Upload local images to the created listing.
-  /// The backend endpoint used: POST /car-images/{listingId}
-  /// If there are no local file paths provided, this function skips uploading.
+  Future<void> _sellCar() async {
+    if (_isSelling) return;
+    setState(() => _isSelling = true);
+
+    final token = await AuthManager.getToken();
+    if (token == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Please login first"),
+          backgroundColor: Colors.red,
+        ),
+      );
+      setState(() => _isSelling = false);
+      return;
+    }
+    final rawPrice = userSetPriceController.text.trim();
+    final cleanPrice = rawPrice.replaceAll(RegExp(r'[^0-9]'), '');
+    final intPrice = int.tryParse(cleanPrice) ?? 0;
+
+    final url = Uri.parse("$baseUrl/car-listings/${widget.carId}");
+    final body = {"price": intPrice, "is_negotiable": true};
+
+    try {
+      final response = await http.put(
+        url,
+        headers: {
+          "Authorization": "Bearer $token",
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+        },
+        body: jsonEncode(body),
+      );
+
+      if (response.statusCode == 200) {
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => const ThankYouSellScreen()),
+          (route) => false,
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              "Failed to update: ${response.statusCode} → ${response.body}",
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("Network error: $e"),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      setState(() => _isSelling = false);
+    }
+  }
+  // ------------------------------
+  // FUNCTION TO CHECK SUBSCRIPTION
+  // ------------------------------
+
+  Future<bool> hasActiveSubscription() async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    int? activePlanId = prefs.getInt("active_plan_id");
+    return activePlanId != null;
+  }
+
+  // -------------------------------------------
+  // Image upload helper (kept for completeness)
+  // -------------------------------------------
   Future<bool> _uploadCarImages(
     int listingId,
     List<String>? localPaths,
@@ -192,7 +374,6 @@ Return INR range like ₹X–₹Y lakh only.
       request.headers['Authorization'] = 'Bearer $token';
       request.headers['Accept'] = 'application/json';
 
-      // Field name: try 'images[]' (common) and 'images' fallback
       for (var path in localPaths) {
         try {
           final file = File(path);
@@ -231,7 +412,6 @@ Return INR range like ₹X–₹Y lakh only.
     }
   }
 
-  // Small helper to get mime-type (we add a minimal inline function to avoid extra packages)
   String? lookupMimeType(String path) {
     final ext = path.split('.').last.toLowerCase();
     switch (ext) {
@@ -249,135 +429,9 @@ Return INR range like ₹X–₹Y lakh only.
     }
   }
 
-  /// The main sell action:
-  /// 1) Build payload
-  /// 2) Send POST /car-listings with Authorization: Bearer <token>
-  /// 3) If created, optionally upload local images using POST /car-images/{id}
-  Future<void> _sellCar() async {
-    if (_isSelling) return;
-    setState(() => _isSelling = true);
-
-    final token = await AuthManager.getToken();
-    if (token == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("You must be logged in to sell a car."),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-      setState(() => _isSelling = false);
-      return;
-    }
-
-    final payload = _buildListingPayload();
-    final url = Uri.parse('$baseUrl/car-listings');
-
-    try {
-      final response = await http.post(
-        url,
-        headers: {
-          'Accept': 'application/json',
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: jsonEncode(payload),
-      );
-
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        // parse created ID if present
-        int? createdId;
-        try {
-          final body = jsonDecode(response.body);
-          // many APIs return created object in data.id
-          if (body is Map && body['data'] != null) {
-            final d = body['data'];
-            if (d is Map && d['id'] != null)
-              createdId = d['id'] is int
-                  ? d['id']
-                  : int.tryParse(d['id'].toString());
-          }
-        } catch (_) {}
-
-        // Try to upload images if there are local image paths in carData
-        // Developers: store local image paths in carData['local_images'] when assembling listing
-        bool imagesUploaded = false;
-        if (createdId != null) {
-          final localPaths = <String>[];
-          // support multiple possible keys where you might have stored local image paths
-          if (carData != null) {
-            if (carData!['local_images'] is List) {
-              (carData!['local_images'] as List).forEach((e) {
-                if (e is String) localPaths.add(e);
-              });
-            }
-            if (carData!['images_local_paths'] is List) {
-              (carData!['images_local_paths'] as List).forEach((e) {
-                if (e is String) localPaths.add(e);
-              });
-            }
-            // fallback: if carData contains 'files' with local paths
-            if (carData!['files'] is List) {
-              (carData!['files'] as List).forEach((e) {
-                if (e is String && e.startsWith('/')) localPaths.add(e);
-              });
-            }
-          }
-
-          if (localPaths.isNotEmpty) {
-            imagesUploaded = await _uploadCarImages(
-              createdId,
-              localPaths,
-              token,
-            );
-          } else {
-            debugPrint(
-              'No local images found to upload for created listing $createdId',
-            );
-          }
-        } else {
-          debugPrint(
-            'Created listing id not found in response; skipping image upload.',
-          );
-        }
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              imagesUploaded
-                  ? "Listing created and images uploaded. Pending admin approval."
-                  : "Listing created (images not uploaded). Pending admin approval.",
-            ),
-            backgroundColor: Colors.green,
-          ),
-        );
-
-        // Navigate to user's sell listings
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (_) => const sell.SellListedCarPage()),
-        );
-      } else {
-        final body = response.body.isNotEmpty ? response.body : 'No body';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Failed to create listing: ${response.statusCode} - $body',
-            ),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Network error: $e"),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-    } finally {
-      setState(() => _isSelling = false);
-    }
-  }
+  // -----------------------
+  // UI Builders
+  // -----------------------
 
   @override
   Widget build(BuildContext context) {
@@ -400,7 +454,7 @@ Return INR range like ₹X–₹Y lakh only.
       );
     }
 
-    final images = carData!['images'] ?? [];
+    final images = List<Map<String, dynamic>>.from(carData!['images'] ?? []);
 
     return Scaffold(
       backgroundColor: const Color(0xFFEDE8D0),
@@ -420,17 +474,18 @@ Return INR range like ₹X–₹Y lakh only.
         ),
         centerTitle: true,
       ),
-
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildMediaCarousel(images),
+            // Media carousel + thumbnails
+            _buildMediaWithThumbnails(images),
             const SizedBox(height: 10),
             if (images.length > 1) _buildPageIndicators(images.length),
-            const SizedBox(height: 24),
+            const SizedBox(height: 18),
 
+            // Title / registration
             Text(
               "${carData!['make']} ${carData!['model']}",
               style: const TextStyle(
@@ -439,14 +494,13 @@ Return INR range like ₹X–₹Y lakh only.
                 fontWeight: FontWeight.bold,
               ),
             ),
-            const SizedBox(height: 4),
-
+            const SizedBox(height: 6),
             Text(
               carData!['registration_number'] ?? '',
               style: const TextStyle(color: Colors.black54, fontSize: 16),
             ),
 
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
 
             const Text(
               "Overview",
@@ -456,11 +510,11 @@ Return INR range like ₹X–₹Y lakh only.
                 fontWeight: FontWeight.bold,
               ),
             ),
-
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             _buildOverviewGrid(),
-            const SizedBox(height: 30),
+            const SizedBox(height: 22),
 
+            // Price predict
             SizedBox(
               width: double.infinity,
               height: 45,
@@ -485,15 +539,19 @@ Return INR range like ₹X–₹Y lakh only.
                         "Predict Price",
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
+                          fontSize: 18,
                           color: Colors.black,
                         ),
                       ),
               ),
             ),
-            const SizedBox(height: 30),
+            const SizedBox(height: 18),
 
+            // --------------------------
+            //  Predicted Price (Read-Only)
+            // --------------------------
             const Text(
-              "Set your price:",
+              "Predicted Price:",
               style: TextStyle(
                 color: Color(0xFF5A4632),
                 fontSize: 18,
@@ -504,11 +562,128 @@ Return INR range like ₹X–₹Y lakh only.
             const SizedBox(height: 10),
 
             TextField(
-              controller: priceController,
+              controller: priceController, // AI predicted price
+              readOnly: true,
+              style: const TextStyle(color: Colors.black),
+              decoration: InputDecoration(
+                hintText: "Prediction will appear here...",
+                hintStyle: const TextStyle(color: Colors.black45),
+                prefixIcon: const Padding(
+                  padding: EdgeInsets.only(left: 12, right: 6),
+                  child: Icon(Icons.lightbulb_outline, color: Colors.amber),
+                ),
+                prefixIconConstraints: BoxConstraints(
+                  minWidth: 0,
+                  minHeight: 0,
+                ),
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: GestureDetector(
+                onTap: () {
+                  showDialog(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      backgroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      title: const Text(
+                        "Important Disclaimer",
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF5A4632),
+                        ),
+                      ),
+                      content: const Text(
+                        "• The price shown is an automated estimate based on the details you have provided.\n\n"
+                        "• Actual valuation may vary after a physical inspection.\n\n"
+                        "• Important factors such as mechanical condition, interior quality, wear and tear, "
+                        "service history, and overall vehicle health cannot be assessed digitally.\n\n"
+                        "• Please consider this an indicative estimate, not the final price of your car.",
+                        style: TextStyle(height: 1.5, color: Colors.black87),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text(
+                            "OK",
+                            style: TextStyle(
+                              color: Color(0xFF5A4632),
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.star_rate_rounded, color: Colors.red, size: 16),
+                    SizedBox(width: 4),
+                    Text(
+                      "T&C applied",
+                      style: TextStyle(
+                        color: Colors.red,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 12),
+
+            // --------------------------
+            //  User Set Price (Editable)
+            // --------------------------
+            const Text(
+              "Set your expected selling price:",
+              style: TextStyle(
+                color: Color(0xFF5A4632),
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            TextField(
+              controller: userSetPriceController,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9,]')),
+              ],
               style: const TextStyle(color: Colors.black),
               decoration: InputDecoration(
                 hintText: "Enter price here...",
                 hintStyle: const TextStyle(color: Colors.black45),
+                prefixIcon: const Padding(
+                  padding: EdgeInsets.only(left: 12, right: 6),
+                  child: Text(
+                    "₹",
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black,
+                    ),
+                  ),
+                ),
+                prefixIconConstraints: BoxConstraints(
+                  minWidth: 0,
+                  minHeight: 0,
+                ),
                 filled: true,
                 fillColor: Colors.white,
                 border: OutlineInputBorder(
@@ -518,20 +693,134 @@ Return INR range like ₹X–₹Y lakh only.
               ),
             ),
 
-            const SizedBox(height: 30),
+            const SizedBox(height: 20),
 
-            // SELL CAR -> now wired to backend with Bearer token, and image upload if local paths exist
+            // --------------------------
+            // SELL CAR BUTTON
+            // --------------------------
             _buildActionButton(
               text: _isSelling ? "PLEASE WAIT..." : "SELL CAR",
               bgColor: AppTheme.primaryColor,
               textColor: Colors.black,
-              onPressed: _isSelling ? null : _sellCar,
+              onPressed: _isSelling
+                  ? null
+                  : () {
+                      // Use USER price, not predicted price
+                      final raw = userSetPriceController.text.trim();
+                      if (raw.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text("Please enter your selling price."),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                        return;
+                      }
+                      _sellCar();
+                    },
             ),
-            const SizedBox(height: 15),
 
-            // AUCTION CAR (unchanged)
-            _buildButton("AUCTION CAR", Colors.white, Colors.black),
+            const SizedBox(height: 12),
+            _buildAuctionButton(),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAuctionButton() {
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton(
+        onPressed: () async {
+          print("🔍 AUCTION BUTTON PRESSED — CAR ID: ${widget.carId}");
+
+          bool allowed = await hasActiveSubscription();
+
+          if (!allowed) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text("Please subscribe to use the auction feature."),
+                backgroundColor: Colors.red,
+              ),
+            );
+
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SubscriptionPage()),
+            );
+            return;
+          }
+
+          // ⭐ Get user price (same method as Sell button)
+          final raw = userSetPriceController.text.trim();
+          final clean = raw.replaceAll(RegExp(r'[^0-9]'), '');
+          final int userPrice = int.tryParse(clean) ?? 0;
+
+          print("💰 User Auction Price: $userPrice");
+
+          // ⭐ Token
+          final prefs = await SharedPreferences.getInstance();
+          final token = prefs.getString("token") ?? "";
+
+          // ⭐ API URL
+          final url = Uri.parse("$baseUrl/car-listings/${widget.carId}");
+
+          // ⭐ Send FULL update (status + price)
+          final body = {"auction_status": "requested", "price": userPrice};
+
+          print("📌 PUT URL: $url");
+          print("📌 TOKEN: $token");
+          print("📌 Sending Body: ${jsonEncode(body)}");
+
+          try {
+            final response = await http.put(
+              url,
+              headers: {
+                "Authorization": "Bearer $token",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+              },
+              body: jsonEncode(body),
+            );
+            if (response.statusCode == 200) {
+              Navigator.pushAndRemoveUntil(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const ThankYouAuctionScreen(),
+                ),
+                (route) => false,
+              );
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    "Failed: ${response.statusCode} • ${response.body}",
+                  ),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+          } catch (e) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text("Network error: $e"),
+                backgroundColor: Colors.red,
+              ),
+            );
+          }
+        },
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: Colors.black,
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: const Text(
+          "AUCTION CAR",
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
         ),
       ),
     );
@@ -569,6 +858,7 @@ Return INR range like ₹X–₹Y lakh only.
       bgColor: bgColor,
       textColor: textColor,
       onPressed: () {
+        // Example hook: open bid or auction flows
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text("$text process started for car ID ${widget.carId}"),
@@ -576,66 +866,6 @@ Return INR range like ₹X–₹Y lakh only.
           ),
         );
       },
-    );
-  }
-
-  Widget _buildMediaCarousel(List images) {
-    if (images.isEmpty) {
-      return Container(
-        height: 220,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: const Center(
-          child: Icon(
-            Icons.image_not_supported_outlined,
-            color: Colors.black54,
-            size: 50,
-          ),
-        ),
-      );
-    }
-
-    return SizedBox(
-      height: 230,
-      child: PageView.builder(
-        controller: _pageController,
-        itemCount: images.length,
-        onPageChanged: (index) => setState(() => _currentPage = index),
-        itemBuilder: (context, index) {
-          final imageUrl =
-              "https://mobileapp.moryacars.in/storage/${images[index]['image_path']}";
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Image.network(
-              imageUrl,
-              fit: BoxFit.cover,
-              width: double.infinity,
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildPageIndicators(int count) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: List.generate(count, (index) {
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          height: 8,
-          width: _currentPage == index ? 24 : 8,
-          margin: const EdgeInsets.symmetric(horizontal: 4),
-          decoration: BoxDecoration(
-            color: _currentPage == index
-                ? AppTheme.primaryColor
-                : Colors.black26,
-            borderRadius: BorderRadius.circular(4),
-          ),
-        );
-      }),
     );
   }
 
@@ -655,12 +885,12 @@ Return INR range like ₹X–₹Y lakh only.
         _buildInfoCard(
           Icons.local_gas_station_outlined,
           "Fuel Type",
-          carData!['fuel_type'],
+          carData!['fuel_type'] ?? '--',
         ),
         _buildInfoCard(
           Icons.settings_outlined,
           "Transmission",
-          carData!['transmission'],
+          carData!['transmission'] ?? '--',
         ),
         _buildInfoCard(
           Icons.calendar_month_outlined,
@@ -670,12 +900,12 @@ Return INR range like ₹X–₹Y lakh only.
         _buildInfoCard(
           Icons.person_outline,
           "Owner Count",
-          carData!['owner_count'].toString(),
+          carData!['owner_count']?.toString() ?? '--',
         ),
         _buildInfoCard(
           Icons.location_on_outlined,
           "City",
-          carData!['registration_city'],
+          carData!['registration_city'] ?? '--',
         ),
       ],
     );
@@ -722,6 +952,225 @@ Return INR range like ₹X–₹Y lakh only.
           ),
         ],
       ),
+    );
+  }
+
+  // -----------------------
+  // Media carousel + thumbnails
+  // -----------------------
+
+  Widget _buildMediaWithThumbnails(List<Map<String, dynamic>> images) {
+    // Debug print current order
+    print("------ CAROUSEL ORDER ------");
+    for (var img in images) {
+      print("${img['image_path']} | is_primary = ${img['is_primary']}");
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildMediaCarousel(images),
+        const SizedBox(height: 8),
+        if (images.isNotEmpty) _buildThumbnailStrip(images),
+      ],
+    );
+  }
+
+  _buildMediaCarousel(List images) {
+    print("🔄 Carousel Order:");
+    for (var img in images) {
+      print("${img['image_path']} | primary=${img['is_primary']}");
+    }
+
+    if (images.isEmpty) {
+      return Container(
+        height: 230,
+        alignment: Alignment.center,
+        child: const Text("No images"),
+      );
+    }
+
+    return SizedBox(
+      height: 230,
+      child: PageView.builder(
+        controller: _pageController,
+        itemCount: images.length,
+        onPageChanged: (i) => setState(() => _currentPage = i),
+        itemBuilder: (_, i) {
+          final img = images[i];
+          final url =
+              "https://mobileapp.moryacars.in/storage/${img['image_path']}";
+
+          return Stack(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.network(
+                  url,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                ),
+              ),
+
+              // show badge on primary
+              if (img["is_primary"].toString() == "1")
+                Positioned(
+                  top: 12,
+                  left: 12,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black87,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      "PRIMARY",
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _imageErrorWidget() {
+    return Container(
+      color: Colors.grey[200],
+      child: const Center(
+        child: Icon(Icons.broken_image, size: 48, color: Colors.black26),
+      ),
+    );
+  }
+
+  Widget _primaryBadge() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.black54,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: const Text(
+        "PRIMARY",
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThumbnailStrip(List<Map<String, dynamic>> images) {
+    return SizedBox(
+      height: 76,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: images.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final item = images[index];
+          final imagePath = item['image_path']?.toString() ?? '';
+          final imageUrl = imagePath.startsWith('http')
+              ? imagePath
+              : "https://mobileapp.moryacars.in/storage/$imagePath";
+
+          final isPrimary = _isPrimary(item['is_primary']);
+
+          return InkWell(
+            onTap: () {
+              _pageController.animateToPage(
+                index,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeInOut,
+              );
+            },
+            child: Stack(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.network(
+                    imageUrl,
+                    width: 100,
+                    height: 72,
+                    fit: BoxFit.cover,
+                    errorBuilder: (c, e, s) => _imageErrorWidget(),
+                  ),
+                ),
+                if (isPrimary)
+                  Positioned(
+                    top: 4,
+                    left: 4,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.green,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        "P",
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  bottom: 4,
+                  right: 4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black45,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      "${index + 1}",
+                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildPageIndicators(int count) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List.generate(count, (index) {
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          height: 8,
+          width: _currentPage == index ? 24 : 8,
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            color: _currentPage == index
+                ? AppTheme.primaryColor
+                : Colors.black26,
+            borderRadius: BorderRadius.circular(4),
+          ),
+        );
+      }),
     );
   }
 }

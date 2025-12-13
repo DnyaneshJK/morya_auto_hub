@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:morya_cars/theme/app_theme.dart';
 import 'package:morya_cars/screens/register_screen.dart';
 import 'package:morya_cars/screens/verify_otp_screen.dart';
+import 'package:flutter/services.dart';
 
 class RequestOtpScreen extends StatefulWidget {
   final String? mobile; // optional — passed from RegisterScreen
@@ -20,7 +21,7 @@ class _RequestOtpScreenState extends State<RequestOtpScreen> {
   @override
   void initState() {
     super.initState();
-    // ✅ Autofill the mobile number if coming from RegisterScreen
+    // Autofill mobile number if passed from RegisterScreen
     if (widget.mobile != null && widget.mobile!.isNotEmpty) {
       mobileController.text = widget.mobile!;
     }
@@ -31,7 +32,9 @@ class _RequestOtpScreenState extends State<RequestOtpScreen> {
 
     if (mobile.isEmpty || mobile.length != 10) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid 10-digit mobile number')),
+        const SnackBar(
+          content: Text('Please enter a valid 10-digit mobile number'),
+        ),
       );
       return;
     }
@@ -50,37 +53,91 @@ class _RequestOtpScreenState extends State<RequestOtpScreen> {
       debugPrint('send-otp status: ${response.statusCode}');
       debugPrint('send-otp body: ${response.body}');
 
+      // -------------------------------------------------
+      // 🔥 HANDLE 429 COOLDOWN RESPONSE (IMPORTANT FIX)
+      // -------------------------------------------------
+      if (response.statusCode == 429) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              "You have already requested an OTP.\nPlease wait 2 minutes before requesting again.",
+              style: TextStyle(fontSize: 15),
+            ),
+            duration: Duration(seconds: 4),
+          ),
+        );
+        setState(() => isLoading = false);
+        return;
+      }
+
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
 
         if (data['status'] == 'success') {
           final otp = data['data']?['otp'];
+
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('OTP sent successfully${otp != null ? " (Testing OTP: $otp)" : ""}')),
+            SnackBar(
+              content: Text(
+                'OTP sent successfully${otp != null ? " (Testing OTP: $otp)" : ""}',
+              ),
+            ),
           );
 
-          // ✅ Navigate to Verify OTP page
           Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => VerifyOtpScreen(mobile: mobile)),
           );
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(data['message'] ?? 'Failed to send OTP')),
-          );
+          final message = data['message']?.toString() ?? "Failed to send OTP";
+          final lower = message.toLowerCase();
+
+          // ---------------------------------------------
+          // 🔥 HANDLE COOLDOWN MESSAGES FROM BACKEND (200)
+          // ---------------------------------------------
+          bool isCooldown =
+              lower.contains("recently") ||
+              lower.contains("too many") ||
+              (lower.contains("wait") && lower.contains("again")) ||
+              lower.contains("try again") ||
+              lower.contains("cooldown") ||
+              lower.contains("limit") ||
+              lower.contains("minutes") ||
+              lower.contains("resend");
+
+          if (isCooldown) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  "OTP request limit reached.\nPlease wait 2 minutes before requesting again.",
+                  style: TextStyle(fontSize: 15),
+                ),
+                duration: Duration(seconds: 4),
+              ),
+            );
+          } else {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(message)));
+          }
         }
       } else {
-        // --- Handle 4xx/5xx errors properly ---
-        final errorText = response.body.isNotEmpty ? response.body : 'Server error ${response.statusCode}';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $errorText')),
-        );
+        // ---------------------------------------------
+        // OTHER 4xx/5xx ERRORS
+        // ---------------------------------------------
+        final errorText = response.body.isNotEmpty
+            ? response.body
+            : 'Server error ${response.statusCode}';
+
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error: $errorText')));
       }
     } catch (e, st) {
       debugPrint('send-otp exception: $e\n$st');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Network error: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Network error: $e')));
     } finally {
       setState(() => isLoading = false);
     }
@@ -95,6 +152,7 @@ class _RequestOtpScreenState extends State<RequestOtpScreen> {
         children: [
           Image.asset('assets/bg2.png', fit: BoxFit.cover),
           Container(color: Colors.black.withOpacity(0.6)),
+
           SafeArea(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
@@ -109,7 +167,9 @@ class _RequestOtpScreenState extends State<RequestOtpScreen> {
                       size: 22,
                     ),
                   ),
+
                   const SizedBox(height: 30),
+
                   const Text(
                     "Welcome Back 👋",
                     style: TextStyle(
@@ -118,23 +178,25 @@ class _RequestOtpScreenState extends State<RequestOtpScreen> {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
+
                   const SizedBox(height: 8),
+
                   const Text(
                     "Login or verify your number",
-                    style: TextStyle(
-                      fontSize: 18,
-                      color: Colors.white70,
-                      fontWeight: FontWeight.w400,
-                    ),
+                    style: TextStyle(fontSize: 18, color: Colors.white70),
                   ),
+
                   const SizedBox(height: 40),
 
-                  // Mobile input
                   const Text(
                     "Mobile Number",
                     style: TextStyle(color: Colors.white, fontSize: 14),
                   ),
                   const SizedBox(height: 8),
+
+                  // -----------------------------------
+                  // MOBILE INPUT FIELD (10-DIGIT ONLY)
+                  // -----------------------------------
                   Container(
                     decoration: BoxDecoration(
                       color: Colors.transparent,
@@ -143,9 +205,15 @@ class _RequestOtpScreenState extends State<RequestOtpScreen> {
                     ),
                     child: TextField(
                       controller: mobileController,
-                      keyboardType: TextInputType.phone,
+                      keyboardType: TextInputType.number,
+                      maxLength: 10,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(10),
+                      ],
                       style: const TextStyle(color: Colors.white),
                       decoration: const InputDecoration(
+                        counterText: "",
                         hintText: "Enter your mobile number",
                         hintStyle: TextStyle(color: Colors.white54),
                         prefixIcon: Icon(
@@ -160,9 +228,9 @@ class _RequestOtpScreenState extends State<RequestOtpScreen> {
                       ),
                     ),
                   ),
+
                   const SizedBox(height: 40),
 
-                  // Get OTP button
                   SizedBox(
                     width: double.infinity,
                     height: 50,
@@ -186,9 +254,9 @@ class _RequestOtpScreenState extends State<RequestOtpScreen> {
                             ),
                     ),
                   ),
+
                   const SizedBox(height: 24),
 
-                  // Register redirect
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
